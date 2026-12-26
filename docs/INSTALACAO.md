@@ -40,7 +40,7 @@ sudo logs/instalar-logs.sh --aplicar
 sudo logs/instalar-clickhouse.sh --aplicar
 ```
 
-Troque `10.0.0.1` pelo IP do servidor na rede interna. A senha inicial é gerada no servidor e fica em `/opt/open-ngfw/run/ui.cred`, que só o root lê.
+Troque `10.0.0.1` pelo IP do servidor na rede interna. A senha inicial é gerada no servidor, e o instalador informa no fim onde encontrá-la. Troque-a no primeiro acesso.
 
 Opcionais:
 
@@ -62,5 +62,4 @@ Opcionais:
 ## Cuidados
 
 - **Não execute** `backend-src/install.sh` nem o `preflight` do projeto original em um gateway: eles podem apagar as regras de firewall do servidor.
-- Mantenha o backend em `127.0.0.1`.
-- O arquivo de backup contém chaves e tokens em texto aberto. Guarde-o em local seguro.
+- Guarde os backups em local seguro.

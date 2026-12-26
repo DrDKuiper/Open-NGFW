@@ -20,5 +20,4 @@ Só a versão mais recente do branch `main` recebe correções.
 ## Recomendações de uso
 
 - Não exponha o painel diretamente à internet.
-- Mantenha a API do backend em `127.0.0.1`.
 - Troque a senha gerada na instalação e guarde os backups em local seguro.

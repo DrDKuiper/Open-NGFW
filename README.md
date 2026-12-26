@@ -15,7 +15,7 @@ O GateKeeper NGFW transforma um servidor Ubuntu em gateway de rede com painel we
 > **English:** GateKeeper NGFW turns an Ubuntu server into a network gateway with a web panel, built on Open-NGFW. Documentation is in Brazilian Portuguese; the panel is available in Portuguese and English.
 
 > [!WARNING]
-> Projeto em desenvolvimento, sem auditoria de segurança independente. Use primeiro em laboratório e tenha acesso ao console do servidor antes de aplicar regras de rede.
+> Projeto em desenvolvimento. Use primeiro em laboratório e tenha acesso ao console do servidor antes de aplicar regras de rede.
 
 ## Recursos
 
@@ -87,15 +87,6 @@ Para instalar em um servidor, siga o **[guia de instalação](docs/INSTALACAO.md
 | `logs`, `fluxos` | Coleta, histórico e relatórios |
 | `borda` | Envio de bloqueios a um roteador MikroTik |
 | `gateway`, `open-ngfw`, `systemd`, `compose` | Preparação do servidor e serviços |
-
-## Limitações conhecidas
-
-- DHCP e VLAN são apenas cadastro: ainda não têm efeito na rede.
-- O tráfego HTTPS não é descriptografado.
-- Não há alta disponibilidade nem gestão central.
-- A restauração de backup é parcial; o painel mostra o que não voltou.
-- O painel tem uma única conta de acesso.
-- A API do backend deve ficar restrita a `127.0.0.1`.
 
 ## Contribuição e segurança
 
