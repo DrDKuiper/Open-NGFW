@@ -1,0 +1,27 @@
+name: Verificações
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  painel:
+    name: Painel
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend-src/frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+        env: { NEXT_TELEMETRY_DISABLED: 1 }
+  scripts:
+    name: Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sintaxe de bash e python
+        run: |
+          grep -rlE '^#!.*(bash|/sh)' --exclude-dir=.git . | xargs -n1 bash -n
+          find . -name '*.py' -print0 | xargs -0 python3 -m py_compile

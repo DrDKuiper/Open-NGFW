@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" role="img" aria-label="GateKeeper NGFW: firewall, inspeção e visibilidade em um só painel">
+  <rect width="1200" height="300" rx="20" fill="#0b1220"/>
+  <g fill="none" stroke="#1e3a5f" stroke-width="2"><path d="M760 80h150l40 40h250M760 150h440M760 220h150l40-40h250"/></g>
+  <g fill="#3b82f6"><circle cx="910" cy="80" r="5"/><circle cx="1010" cy="150" r="5"/><circle cx="910" cy="220" r="5"/></g>
+  <path d="M130 72l62 23v50c0 41-26 68-62 83-36-15-62-42-62-83V95z" fill="#12233f" stroke="#3b82f6" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M104 149l19 19 35-38" fill="none" stroke="#60a5fa" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif"><text x="232" y="146" font-size="56" font-weight="700" fill="#f8fafc">GateKeeper <tspan font-weight="400" fill="#94a3b8">NGFW</tspan></text>
+  <text x="234" y="194" font-size="23" fill="#cbd5e1">Firewall, inspeção e visibilidade em um só painel</text></g>
+</svg>

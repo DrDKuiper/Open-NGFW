@@ -1,0 +1,21 @@
+name: Relatar um problema
+description: Algo não funciona como deveria
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Falha de segurança? Não use este formulário: siga o SECURITY.md. Remova senhas, chaves e IPs públicos dos textos e imagens."
+  - type: textarea
+    id: descricao
+    attributes: { label: "O que aconteceu?", description: Diga também o que você esperava. }
+    validations: { required: true }
+  - type: textarea
+    id: passos
+    attributes: { label: Como reproduzir }
+    validations: { required: true }
+  - type: input
+    id: ambiente
+    attributes: { label: Ambiente, placeholder: "Ubuntu 26.04, Chrome 143" }
+  - type: textarea
+    id: logs
+    attributes: { label: Logs, render: text }
