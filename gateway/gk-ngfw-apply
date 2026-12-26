@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# gk-ngfw-apply — aplica no kernel o ruleset que o Open-NGFW GERA mas não aplica.
+#
+#   plan      busca o ruleset (API) ou usa --file, injeta a guarda de gerência, valida (nft -c) e mostra o diff. Não altera nada.
+#   apply     igual ao plan e, com --confirmar, carrega de forma atômica e arma o rollback automático (GK_CONFIRM_SEC s).
+#   confirm   cancela o rollback e grava o ruleset como definitivo (carregado no boot por gk-ngfw-rules.service).
+#   rollback  volta ao que existia antes do apply (roda sozinho se ninguém confirmar).
+#   status    mostra se há rollback armado e o que está carregado.
+#
+# Só mexe nas tabelas "inet open_ngfw" e "ip open_ngfw_nat". Qualquer outra tabela (crowdsec, ufw, etc.) fica intacta.
+set -euo pipefail
+CONF=${GK_NGFW_CONF:-/etc/gk-ngfw/apply.env}; [ -r "$CONF" ] && . "$CONF"
+NFT=${GK_NFT:-nft}                         # teste: GK_NFT="ip netns exec gkt nft"
+DIR=${GK_NGFW_DIR:-/var/lib/gk-ngfw}
+ACTIVE=${GK_ACTIVE_FILE:-/etc/gk-ngfw/active.nft}
+API=${OPEN_NGFW_API:-http://127.0.0.1:3000}
+TOKEN_FILE=${OPEN_NGFW_TOKEN_FILE:-/etc/gk-ngfw/api.token}
+MGMT_NETS=${GK_MGMT_NETS:-}                # ex.: 10.0.0.20,10.0.4.6  (obrigatório no apply)
+MGMT_PORTS=${GK_MGMT_PORTS:-22}            # ex.: 22,3000,8443
+CONFIRM_SEC=${GK_CONFIRM_SEC:-120}
+SELF=$(readlink -f "$0")
+TABLES=("inet open_ngfw" "ip open_ngfw_nat")
+mkdir -p "$DIR"
+die() { echo "ERRO: $*" >&2; exit 1; }
+
+preamble() { for t in "${TABLES[@]}"; do printf 'table %s\ndelete table %s\n' "$t" "$t"; done; }
+
+fetch() {
+  if [ -n "${FILE:-}" ]; then cat "$FILE"; return; fi
+  [ -r "$TOKEN_FILE" ] || die "token da API ilegível: $TOKEN_FILE"
+  curl -fsS --max-time 20 -H "Authorization: Bearer $(tr -d '\n' < "$TOKEN_FILE")" "$API/api/firewall/export-ruleset?backend=nftables" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["ruleset"])'
+}
+
+# A policy da chain input é drop e o exportador só libera lo/established: sem isto o SSH cai. Insere a guarda logo
+# depois de "ct state established,related accept" da chain input (a primeira ocorrência).
+guard() {
+  [ -n "$MGMT_NETS" ] || die "defina GK_MGMT_NETS (redes que sempre poderão acessar a gerência), senão o apply derruba o acesso"
+  awk -v nets="$MGMT_NETS" -v ports="$MGMT_PORTS" '
+    {print}
+    !done && $0 ~ /ct state established,related accept/ {
+      printf "        ip saddr { %s } tcp dport { %s } accept comment \"gk-guard: gerencia\"\n", nets, ports
+      printf "        ip saddr { %s } icmp type echo-request accept comment \"gk-guard: icmp\"\n", nets
+      done=1 }
+    END { if (!done) exit 3 }' || die "chain input sem 'ct state established,related accept': formato inesperado, nada foi alterado"
+}
+
+build() {  # grava $DIR/candidate.nft
+  local raw; raw=$(fetch) || die "não consegui obter o ruleset"
+  [ -n "$raw" ] || die "ruleset vazio"
+  grep -q 'table inet open_ngfw' <<<"$raw" || die "ruleset sem a tabela inet open_ngfw"
+  { preamble; guard <<<"$raw"; } > "$DIR/candidate.nft"
+  $NFT -c -f "$DIR/candidate.nft" || die "nft -c reprovou o ruleset (nada foi aplicado)"
+}
+
+snapshot() {  # estado atual das NOSSAS tabelas, recarregável
+  { preamble; for t in "${TABLES[@]}"; do $NFT list table $t 2>/dev/null || true; done; } > "$DIR/prev.nft"
+}
+
+show_diff() {
+  local cur; cur=$(mktemp)
+  for t in "${TABLES[@]}"; do $NFT list table $t 2>/dev/null || true; done > "$cur"
+  grep -v -E '^(table .*|delete table .*)$' "$DIR/candidate.nft" > "$DIR/candidate.body" || true
+  if diff -u --label ativo --label candidato "$cur" "$DIR/candidate.body" | head -150; then :; fi
+  rm -f "$cur" "$DIR/candidate.body"
+}
+
+cancel_timer() { if [ -f "$DIR/rollback.pid" ]; then kill "$(cat "$DIR/rollback.pid")" 2>/dev/null || true; rm -f "$DIR/rollback.pid"; fi; }
+
+cmd=${1:-}; shift || true
+CONFIRMAR=0; FILE=""; AUTO=0
+while [ $# -gt 0 ]; do case $1 in --confirmar) CONFIRMAR=1;; --file) FILE=$2; shift;; --auto) AUTO=1;; *) die "opção desconhecida: $1";; esac; shift; done
+
+case $cmd in
+  plan)  build; echo "== ruleset válido (nft -c ok). Diferenças:"; show_diff ;;
+  apply)
+    build; show_diff
+    [ $CONFIRMAR -eq 1 ] || { echo; echo "Simulação. Para aplicar de verdade: $0 apply --confirmar"; exit 0; }
+    [ ! -f "$DIR/rollback.pid" ] || die "já existe um apply aguardando 'confirm' ou 'rollback'"
+    snapshot
+    $NFT -f "$DIR/candidate.nft" || { echo "falha ao carregar: restaurando"; $NFT -f "$DIR/prev.nft"; exit 1; }
+    setsid nohup bash -c "sleep $CONFIRM_SEC; exec '$SELF' rollback --auto" >/dev/null 2>&1 &
+    echo $! > "$DIR/rollback.pid"
+    echo "APLICADO. Teste o acesso agora. Em ${CONFIRM_SEC}s volta tudo sozinho, a menos que rode:  $0 confirm" ;;
+  confirm)
+    [ -f "$DIR/candidate.nft" ] || die "nada a confirmar"
+    cancel_timer; mkdir -p "$(dirname "$ACTIVE")"; install -m 0600 "$DIR/candidate.nft" "$ACTIVE"
+    echo "CONFIRMADO. Salvo em $ACTIVE (carregado no boot por gk-ngfw-rules.service)." ;;
+  rollback)
+    [ -f "$DIR/prev.nft" ] || die "sem snapshot para restaurar"
+    [ $AUTO -eq 1 ] && rm -f "$DIR/rollback.pid" || cancel_timer
+    $NFT -f "$DIR/prev.nft"; echo "ROLLBACK feito: tabelas do Open-NGFW voltaram ao estado anterior." ;;
+  status)
+    [ -f "$DIR/rollback.pid" ] && echo "rollback ARMADO (pid $(cat "$DIR/rollback.pid"))" || echo "sem rollback armado"
+    [ -f "$ACTIVE" ] && echo "definitivo: $ACTIVE" || echo "nenhum ruleset definitivo ainda"
+    for t in "${TABLES[@]}"; do $NFT list table $t >/dev/null 2>&1 && echo "carregada: $t" || echo "ausente:   $t"; done ;;
+  *) sed -n 2,11p "$SELF"; exit 2 ;;
+esac

@@ -1,0 +1,12 @@
+[Unit]
+Description=GateKeeper NGFW - contadores, rotas e monitoramento de links
+After=network-online.target gk-ngfw-firewall.service
+Wants=network-online.target
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/gk-ngfw-fix/agent.py
+Restart=always
+RestartSec=5
+Nice=5
+MemoryMax=200M
+[Install]
+WantedBy=multi-user.target

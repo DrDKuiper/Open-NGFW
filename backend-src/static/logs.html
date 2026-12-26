@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Traffic &amp; Logs - Open-NGFW</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+  <link href="/static/ngfw.css" rel="stylesheet">
+  <script src="/static/common.js"></script>
+</head>
+<body class="ngfw-body">
+  <div id="sidebar-container"></div>
+
+  <div class="ngfw-shell-main">
+    <header class="ngfw-topbar">
+      <div class="ngfw-topbar-left">
+        <span class="font-semibold text-slate-200">Open-NGFW</span>
+        <span class="ngfw-breadcrumb-sep">/</span>
+        <span class="font-semibold text-white">Traffic &amp; Logs</span>
+      </div>
+      <div class="ngfw-topbar-right">
+        <span class="text-xs text-slate-300 flex items-center gap-1.5">
+          <i class="fa-solid fa-user-circle"></i> admin
+        </span>
+      </div>
+    </header>
+
+    <main class="ngfw-main-content">
+      <div class="ngfw-toolbar">
+        <form id="filter-form" class="flex flex-wrap items-center gap-2">
+          <button type="button" id="refresh-logs-btn" class="ngfw-btn ngfw-btn-secondary">
+            <i class="fa-solid fa-rotate"></i> Refresh
+          </button>
+          <button type="button" id="export-csv" class="ngfw-btn ngfw-btn-secondary">
+            <i class="fa-solid fa-download"></i> Export CSV
+          </button>
+          <input type="text" id="log-search" class="ngfw-input w-52" placeholder="Search IP, user, event...">
+          <select id="log-type" class="ngfw-select">
+            <option value="">All Types</option>
+            <option value="traffic">Traffic</option>
+            <option value="threat">Threat</option>
+            <option value="system">System</option>
+            <option value="security">Security</option>
+          </select>
+          <select id="severity" class="ngfw-select">
+            <option value="">All Severity</option>
+            <option value="info">Info</option>
+            <option value="warning">Warning</option>
+            <option value="error">Error</option>
+            <option value="critical">Critical</option>
+          </select>
+          <select id="quick-range" class="ngfw-select">
+            <option value="7">Last 7 days</option>
+            <option value="14">Last 14 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="today">Today</option>
+            <option value="all">All time</option>
+          </select>
+          <input type="datetime-local" id="from" class="ngfw-input hidden">
+          <input type="datetime-local" id="to" class="ngfw-input hidden">
+          <button type="submit" class="ngfw-btn ngfw-btn-primary">Apply Filter</button>
+        </form>
+        <div class="flex items-center gap-2 text-xs text-slate-500">
+          <span>Log location: <strong>Disk</strong></span>
+          <button type="button" id="toggle-drawer-btn" class="ngfw-btn ngfw-btn-secondary">
+            <i class="fa-solid fa-columns"></i> Details
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div id="logs-main-col" class="lg:col-span-8 space-y-4">
+          <div class="ngfw-card">
+            <div class="ngfw-card-header">
+              <div class="ngfw-card-title"><i class="fa-solid fa-list-ul text-sky-600"></i> Event Stream</div>
+              <span id="logs-count-badge" class="ngfw-badge ngfw-badge-slate">0 entries</span>
+            </div>
+            <div class="ngfw-table-wrap">
+              <table class="ngfw-table tabular-nums">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Type</th>
+                    <th>Severity</th>
+                    <th>Source IP</th>
+                    <th>Dest IP</th>
+                    <th>User</th>
+                    <th>Action</th>
+                    <th>Message</th>
+                  </tr>
+                </thead>
+                <tbody id="logs-table-body"></tbody>
+              </table>
+            </div>
+            <div class="px-4 py-2.5 border-t border-slate-100 flex justify-between items-center text-xs">
+              <button id="prev-page" type="button" class="ngfw-btn ngfw-btn-secondary">Previous</button>
+              <span id="page-info" class="text-slate-600 font-medium">Page 1</span>
+              <button id="next-page" type="button" class="ngfw-btn ngfw-btn-secondary">Next</button>
+            </div>
+          </div>
+
+          <div class="ngfw-card">
+            <div class="ngfw-card-header">
+              <div class="ngfw-card-title"><i class="fa-solid fa-chart-bar text-emerald-600"></i> Log Distribution (Current Page)</div>
+            </div>
+            <div class="ngfw-card-body h-40">
+              <canvas id="logChart"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <aside id="log-details-drawer" class="lg:col-span-4 ngfw-drawer">
+          <div class="flex items-center justify-between pb-2 mb-3 border-b border-slate-200">
+            <h3 class="text-sm font-bold text-slate-900">Log Details</h3>
+            <span class="text-xs text-slate-400">Select a row</span>
+          </div>
+          <div id="log-detail-body" class="text-xs text-slate-500">
+            Click any log row to inspect full structured payload and metadata.
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    let currentPage = 1;
+    const pageSize = 25;
+    let logsCache = [];
+    let filteredCache = [];
+    let chart = null;
+
+    function createBadge(text, cls) {
+      const s = document.createElement('span');
+      s.className = `ngfw-badge ${cls}`;
+      s.textContent = text;
+      return s;
+    }
+
+    function createCell(text, extraClass = '') {
+      const td = document.createElement('td');
+      if (extraClass) td.className = extraClass;
+      td.textContent = text;
+      return td;
+    }
+
+    function showLogDetail(log) {
+      const box = document.getElementById('log-detail-body');
+      box.replaceChildren();
+      if (!log) {
+        box.textContent = 'Click any log row to inspect full structured payload and metadata.';
+        return;
+      }
+      let parsedObj = null;
+      const rawMsg = log.message || '';
+      if (rawMsg.trim().startsWith('{') || rawMsg.trim().startsWith('[')) {
+        try { parsedObj = JSON.parse(rawMsg); } catch (_) {}
+      }
+      const summary = parsedObj && typeof parsedObj === 'object'
+        ? [parsedObj.event || parsedObj.type || log.action, parsedObj.rule_name || parsedObj.interface || parsedObj.target || parsedObj.host, parsedObj.message || parsedObj.reason].filter(Boolean).join(' · ') || 'Structured Event'
+        : (rawMsg || log.action || '-');
+
+      const hero = document.createElement('div');
+      hero.className = 'ngfw-log-card mb-3';
+      const heroTitle = document.createElement('div');
+      heroTitle.className = 'text-sm font-bold text-slate-900';
+      heroTitle.textContent = summary;
+      hero.appendChild(heroTitle);
+      const heroSub = document.createElement('div');
+      heroSub.className = 'text-[11px] text-slate-500 mt-1';
+      heroSub.textContent = `${log.log_type || '-'} · ${(log.severity || 'info').toUpperCase()} · ${log.timestamp ? new Date(log.timestamp).toLocaleString() : '-'}`;
+      hero.appendChild(heroSub);
+      box.appendChild(hero);
+
+      const kvGrid = document.createElement('div');
+      kvGrid.className = 'ngfw-log-kv-grid mb-3';
+      const pairs = [
+        ['Source IP', log.source_ip || '-'],
+        ['Dest IP', log.dest_ip || '-'],
+        ['User', log.user || '-'],
+        ['Action', log.action || '-'],
+      ];
+      if (parsedObj && typeof parsedObj === 'object' && !Array.isArray(parsedObj)) {
+        Object.keys(parsedObj).forEach((k) => {
+          const val = parsedObj[k];
+          if (val !== null && val !== undefined && val !== '') {
+            pairs.push([k, typeof val === 'object' ? JSON.stringify(val) : String(val)]);
+          }
+        });
+      }
+      pairs.forEach(([k, v]) => {
+        const card = document.createElement('div');
+        card.className = 'ngfw-log-kv';
+        const kl = document.createElement('div');
+        kl.className = 'ngfw-log-kv-label';
+        kl.textContent = k;
+        const vl = document.createElement('div');
+        vl.className = 'ngfw-log-kv-val';
+        vl.textContent = v;
+        card.appendChild(kl);
+        card.appendChild(vl);
+        kvGrid.appendChild(card);
+      });
+      box.appendChild(kvGrid);
+
+      const details = document.createElement('details');
+      details.className = 'border border-slate-200 rounded bg-slate-50 p-2';
+      const sum = document.createElement('summary');
+      sum.className = 'text-xs font-semibold text-slate-600 cursor-pointer';
+      sum.textContent = 'Raw JSON Payload';
+      details.appendChild(sum);
+      const pre = document.createElement('pre');
+      pre.className = 'bg-slate-900 text-emerald-300 p-2.5 rounded text-[11px] mt-2 overflow-x-auto font-mono';
+      pre.textContent = parsedObj ? JSON.stringify(parsedObj, null, 2) : rawMsg;
+      details.appendChild(pre);
+      box.appendChild(details);
+    }
+
+    function renderLogs(logs) {
+      const tbody = document.getElementById('logs-table-body');
+      const countBadge = document.getElementById('logs-count-badge');
+      tbody.replaceChildren();
+      countBadge.textContent = `${logs.length} entries`;
+
+      if (!window.getNgfwToken || !window.getNgfwToken()) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 8;
+        td.className = 'text-center py-6 text-amber-700 font-medium';
+        td.textContent = 'Click "Set API Token" in the top bar to load logs.';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+
+      if (logs.length === 0) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 8;
+        td.className = 'text-center py-6 text-slate-400';
+        td.textContent = 'No logs match the current filter.';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+
+      for (const log of logs) {
+        const tr = document.createElement('tr');
+        tr.className = 'cursor-pointer';
+        tr.appendChild(createCell(log.timestamp ? new Date(log.timestamp).toLocaleString() : '', 'whitespace-nowrap text-slate-600'));
+
+        const tTd = document.createElement('td');
+        const tColor = log.log_type === 'threat' ? 'ngfw-badge-red' : log.log_type === 'security' ? 'ngfw-badge-amber' : 'ngfw-badge-blue';
+        tTd.appendChild(createBadge(log.log_type || 'system', tColor));
+        tr.appendChild(tTd);
+
+        const sTd = document.createElement('td');
+        const sev = (log.severity || 'info').toLowerCase();
+        const sColor = sev === 'critical' || sev === 'error' ? 'ngfw-badge-red' : sev === 'warning' ? 'ngfw-badge-amber' : 'ngfw-badge-slate';
+        sTd.appendChild(createBadge(log.severity || 'info', sColor));
+        tr.appendChild(sTd);
+
+        tr.appendChild(createCell(log.source_ip || '-', 'font-mono'));
+        tr.appendChild(createCell(log.dest_ip || '-', 'font-mono'));
+        tr.appendChild(createCell(log.user || '-'));
+        tr.appendChild(createCell(log.action || '-'));
+        let displayMsg = log.message || '';
+        if (displayMsg.trim().startsWith('{')) {
+          try {
+            const p = JSON.parse(displayMsg);
+            displayMsg = [p.event || p.type || log.action, p.rule_name || p.interface || p.target || p.host, p.message || p.reason].filter(Boolean).join(' · ') || displayMsg;
+          } catch (_) {}
+        }
+        const msgTd = createCell(displayMsg, 'max-w-xs truncate font-medium');
+        msgTd.title = displayMsg;
+        tr.appendChild(msgTd);
+
+        tr.addEventListener('click', () => {
+          tbody.querySelectorAll('tr').forEach((r) => r.classList.remove('ngfw-row-selected'));
+          tr.classList.add('ngfw-row-selected');
+          showLogDetail(log);
+        });
+        tbody.appendChild(tr);
+      }
+      showLogDetail(logs[0]);
+    }
+
+    function applyTextFilterAndRender(updateChart) {
+      const q = document.getElementById('log-search').value.trim().toLowerCase();
+      filteredCache = logsCache.filter((l) => !q || `${l.log_type} ${l.severity || ''} ${l.source_ip || ''} ${l.dest_ip || ''} ${l.user || ''} ${l.action || ''} ${l.message || ''}`.toLowerCase().includes(q));
+      renderLogs(filteredCache);
+      if (updateChart) updateLogChart(filteredCache);
+    }
+
+    async function fetchLogs(page = 1, updateChart = true) {
+      if (!window.getNgfwToken || !window.getNgfwToken()) {
+        renderLogs([]);
+        return;
+      }
+      const type = document.getElementById('log-type').value;
+      const severity = document.getElementById('severity').value;
+      const from = document.getElementById('from').value;
+      const to = document.getElementById('to').value;
+      const params = new URLSearchParams();
+      if (type) params.append('log_type', type);
+      if (severity) params.append('severity', severity);
+      if (from) params.append('from', new Date(from).toISOString());
+      if (to) params.append('to', new Date(to).toISOString());
+      params.append('limit', pageSize);
+      params.append('offset', (page - 1) * pageSize);
+
+      const res = await window.apiFetch(`/api/logs?${params.toString()}`);
+      if (!res.ok) {
+        renderLogs([]);
+        return;
+      }
+      const logs = await res.json();
+      logsCache = Array.isArray(logs) ? logs : [];
+      document.getElementById('page-info').textContent = `Page ${page}`;
+      applyTextFilterAndRender(updateChart);
+    }
+
+    function updateLogChart(logs) {
+      const typeCounts = { traffic: 0, threat: 0, system: 0, security: 0 };
+      for (const log of logs) {
+        if (log.log_type && Object.prototype.hasOwnProperty.call(typeCounts, log.log_type)) {
+          typeCounts[log.log_type]++;
+        }
+      }
+      const ctx = document.getElementById('logChart').getContext('2d');
+      if (chart) chart.destroy();
+      chart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: ['Traffic', 'Threat', 'System', 'Security'],
+          datasets: [{
+            label: 'Entries',
+            data: [typeCounts.traffic, typeCounts.threat, typeCounts.system, typeCounts.security],
+            backgroundColor: ['#1b75d0', '#dc2626', '#16a34a', '#d97706'],
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true } },
+        },
+      });
+    }
+
+    function csvEscape(val) {
+      let s = (val === null || val === undefined) ? '' : String(val);
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
+
+    document.getElementById('filter-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      currentPage = 1;
+      fetchLogs(currentPage);
+    });
+    document.getElementById('log-search').addEventListener('input', () => applyTextFilterAndRender(true));
+    document.getElementById('refresh-logs-btn').addEventListener('click', () => fetchLogs(currentPage));
+    document.getElementById('toggle-drawer-btn').addEventListener('click', () => {
+      const d = document.getElementById('log-details-drawer');
+      const m = document.getElementById('logs-main-col');
+      d.classList.toggle('hidden');
+      m.className = d.classList.contains('hidden') ? 'lg:col-span-12 space-y-4' : 'lg:col-span-8 space-y-4';
+    });
+    document.getElementById('prev-page').addEventListener('click', () => {
+      if (currentPage > 1) { currentPage--; fetchLogs(currentPage); }
+    });
+    document.getElementById('next-page').addEventListener('click', () => {
+      currentPage++;
+      fetchLogs(currentPage);
+    });
+
+    document.getElementById('export-csv').addEventListener('click', () => {
+      if (!filteredCache.length) return;
+      const header = ['Time', 'Type', 'Severity', 'Source IP', 'Dest IP', 'User', 'Action', 'Message'];
+      const rows = filteredCache.map((log) => [
+        log.timestamp ? new Date(log.timestamp).toLocaleString() : '',
+        log.log_type || '',
+        log.severity || '',
+        log.source_ip || '',
+        log.dest_ip || '',
+        log.user || '',
+        log.action || '',
+        log.message || '',
+      ].map(csvEscape));
+      const csv = [header.map(csvEscape), ...rows].map((r) => r.join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'open-ngfw-logs.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    function setRange(days) {
+      const now = new Date();
+      const pad = (n) => n.toString().padStart(2, '0');
+      const yyyy = now.getFullYear();
+      const mm = pad(now.getMonth() + 1);
+      const dd = pad(now.getDate());
+      const hh = pad(now.getHours());
+      const min = pad(now.getMinutes());
+      let from = '';
+      let to = '';
+      if (days === 'today') {
+        from = `${yyyy}-${mm}-${dd}T00:00`;
+        to = `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+      } else if (days !== 'all') {
+        const fromDate = new Date(now.getTime() - Number(days) * 24 * 60 * 60 * 1000);
+        from = `${fromDate.getFullYear()}-${pad(fromDate.getMonth() + 1)}-${pad(fromDate.getDate())}T00:00`;
+        to = `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+      }
+      document.getElementById('from').value = from;
+      document.getElementById('to').value = to;
+      fetchLogs(1);
+    }
+
+    document.getElementById('quick-range').addEventListener('change', function () {
+      setRange(this.value);
+    });
+
+    window.addEventListener('open-ngfw:token-updated', () => fetchLogs(currentPage));
+    window.addEventListener('open-ngfw:refresh', () => fetchLogs(currentPage));
+    setRange(7);
+    setInterval(() => {
+      if (window.getNgfwToken && window.getNgfwToken()) fetchLogs(currentPage, false);
+    }, 5000);
+  </script>
+</body>
+</html>

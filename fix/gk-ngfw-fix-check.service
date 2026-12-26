@@ -1,0 +1,6 @@
+[Unit]
+Description=GateKeeper NGFW - verificação periódica dos problemas corrigíveis
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gk-ngfw-fix check
+StandardOutput=null

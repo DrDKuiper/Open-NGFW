@@ -1,0 +1,8 @@
+[Unit]
+Description=GateKeeper NGFW - cópia da tabela conntrack a cada 10 s
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=10s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

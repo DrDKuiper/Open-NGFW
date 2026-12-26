@@ -1,0 +1,11 @@
+[Unit]
+Description=GateKeeper NGFW - copia a tabela conntrack para leitura do painel
+[Service]
+Type=oneshot
+RuntimeDirectory=gk-ngfw-conntrack
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0750
+Group=ngfw
+UMask=0027
+# no máximo 20000 conexões por cópia, para não pesar num gateway cheio
+ExecStart=/bin/sh -c '/usr/sbin/conntrack -L -o extended 2>/dev/null | head -n 20000 > /run/gk-ngfw-conntrack/table.tmp; mv /run/gk-ngfw-conntrack/table.tmp /run/gk-ngfw-conntrack/table'

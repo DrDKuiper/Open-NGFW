@@ -1,0 +1,5 @@
+[Unit]
+Description=GateKeeper NGFW - renova o certificado HTTPS do painel
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gk-ngfw-tls

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Certificado HTTPS do painel. Cria a autoridade local (uma vez) e emite/renova o certificado quando falta, está a menos
+# de 45 dias do fim ou não cobre o IP atual do painel. Roda como root antes do ngfw-frontend e uma vez por semana.
+# Certificado próprio: ponha custom.crt e custom.key em $PUB (root:ngfw 0640) e o painel passa a usá-lo.
+set -euo pipefail
+PRIV=${GK_CA_DIR:-/etc/gk-ngfw/ca}; PUB=${GK_TLS_DIR:-/etc/gk-ngfw-tls}
+DOMAIN=${GK_TLS_DOMAIN:-example.com}
+umask 077
+install -d -m 0700 "$PRIV"; install -d -m 0750 -o root -g ngfw "$PUB"
+exec 9>"$PRIV/lock"; flock 9
+H=$(hostname -s)
+IP=${GK_TLS_IP:-$( { cat /etc/systemd/system/ngfw-frontend.service.d/gk-listen.conf /etc/systemd/system/ngfw-frontend.service 2>/dev/null || true; } | sed -nE 's/^ExecStart=.* -H ([0-9.]+) .*/\1/p' | head -1)}
+[[ $IP =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "IP do painel não identificado"; exit 1; }
+if ! [ -s "$PRIV/ca.key" ] || ! [ -s "$PUB/ca.crt" ]; then
+  # a autoridade só pode assinar nomes do domínio e IPs privados: instalada nas estações, não serve para forjar outros sites
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -days 3650 -keyout "$PRIV/ca.key" -out "$PRIV/ca.crt" \
+    -subj "/O=GateKeeper NGFW/CN=GateKeeper NGFW CA ($H)" -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -addext "nameConstraints=critical,permitted;DNS:$H,permitted;DNS:$DOMAIN,permitted;IP:10.0.0.0/255.0.0.0,permitted;IP:172.16.0.0/255.240.0.0,permitted;IP:192.168.0.0/255.255.0.0" 2>/dev/null
+  install -m 0644 "$PRIV/ca.crt" "$PUB/ca.crt"; rm -f "$PUB/panel.crt"
+  echo "autoridade local criada"
+fi
+C="$PUB/panel.crt"
+if [ -s "$C" ] && [ -s "$PUB/panel.key" ] && openssl x509 -in "$C" -noout -checkend $((45*86400)) >/dev/null && openssl x509 -in "$C" -noout -checkip "$IP" | grep -q 'does match' && openssl x509 -in "$C" -noout -checkhost "$H.$DOMAIN" | grep -q 'does match'; then exit 0; fi
+# o nome curto só entra se a autoridade puder assiná-lo (ela guarda o nome que o servidor tinha quando foi criada)
+SHORT=""; openssl x509 -in "$PRIV/ca.crt" -noout -ext nameConstraints 2>/dev/null | grep -qx " *DNS:$H" && SHORT="DNS:$H," || true
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$T/k" -out "$T/r" -subj "/O=GateKeeper NGFW/CN=$H.$DOMAIN" 2>/dev/null
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:%s,%sDNS:%s.%s\nauthorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n' "$IP" "$SHORT" "$H" "$DOMAIN" > "$T/e"
+openssl x509 -req -in "$T/r" -CA "$PRIV/ca.crt" -CAkey "$PRIV/ca.key" -set_serial "0x$(openssl rand -hex 16)" -days 397 -sha256 -extfile "$T/e" -out "$T/c" 2>/dev/null
+openssl verify -CAfile "$PRIV/ca.crt" "$T/c" >/dev/null
+install -m 0640 -o root -g ngfw "$T/k" "$PUB/panel.key"; install -m 0644 "$T/c" "$C"
+echo "certificado emitido para $IP e $H.$DOMAIN até $(openssl x509 -in "$C" -noout -enddate | cut -d= -f2)"

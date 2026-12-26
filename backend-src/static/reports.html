@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reports - Open-NGFW</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+  <link href="/static/ngfw.css" rel="stylesheet">
+  <script src="/static/common.js"></script>
+</head>
+<body class="ngfw-body">
+  <div id="sidebar-container"></div>
+
+  <div class="ngfw-shell-main">
+    <header class="ngfw-topbar">
+      <div class="ngfw-topbar-left">
+        <span class="font-semibold text-slate-200">Open-NGFW</span>
+        <span class="ngfw-breadcrumb-sep">/</span>
+        <span class="font-semibold text-white">Compliance &amp; Audit Reports</span>
+      </div>
+      <div class="ngfw-topbar-right">
+        <span class="text-xs text-slate-300 flex items-center gap-1.5">
+          <i class="fa-solid fa-user-circle"></i> admin
+        </span>
+      </div>
+    </header>
+
+    <main class="ngfw-main-content space-y-4">
+      <div class="ngfw-toolbar">
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="rep-tab ngfw-btn ngfw-btn-primary" data-tab="compliance">Compliance Mapping</button>
+          <button type="button" class="rep-tab ngfw-btn ngfw-btn-secondary" data-tab="schedules">Scheduled Reports</button>
+          <button type="button" class="rep-tab ngfw-btn ngfw-btn-secondary" data-tab="audit">Audit Log</button>
+          <button type="button" class="rep-tab ngfw-btn ngfw-btn-secondary" data-tab="access">Access Control</button>
+        </div>
+        <button type="button" id="export-compliance-btn" class="ngfw-btn ngfw-btn-secondary">
+          <i class="fa-solid fa-file-pdf text-red-600"></i> Export Compliance PDF
+        </button>
+      </div>
+
+      <div id="reports-panel" class="ngfw-card p-4 text-xs text-slate-600">
+        Click "Set API Token" in the top bar to load compliance and audit reports.
+      </div>
+    </main>
+  </div>
+
+  <script>
+    let activeTab = 'compliance';
+
+    function renderTable(title, cols, rows) {
+      const panel = document.getElementById('reports-panel');
+      panel.replaceChildren();
+      const h = document.createElement('h2');
+      h.className = 'text-sm font-bold text-slate-900 mb-3';
+      h.textContent = title;
+      panel.appendChild(h);
+      const wrap = document.createElement('div');
+      wrap.className = 'ngfw-table-wrap';
+      const table = document.createElement('table');
+      table.className = 'ngfw-table tabular-nums';
+      const thead = document.createElement('thead');
+      const htr = document.createElement('tr');
+      cols.forEach((c) => { const th = document.createElement('th'); th.textContent = c.label; htr.appendChild(th); });
+      thead.appendChild(htr);
+      table.appendChild(thead);
+      const tbody = document.createElement('tbody');
+      rows.forEach((r) => {
+        const tr = document.createElement('tr');
+        cols.forEach((c) => {
+          const td = document.createElement('td');
+          td.textContent = r[c.key] === undefined || r[c.key] === null ? '-' : String(r[c.key]);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      panel.appendChild(wrap);
+    }
+
+    async function loadTab(tab) {
+      activeTab = tab;
+      document.querySelectorAll('.rep-tab').forEach((b) => {
+        b.className = b.dataset.tab === tab ? 'rep-tab ngfw-btn ngfw-btn-primary' : 'rep-tab ngfw-btn ngfw-btn-secondary';
+      });
+      const panel = document.getElementById('reports-panel');
+      if (!window.getNgfwToken || !window.getNgfwToken()) {
+        panel.textContent = 'Click "Set API Token" in the top bar to load compliance and audit reports.';
+        return;
+      }
+
+      if (tab === 'compliance') {
+        const res = await window.apiFetch('/api/reports/compliance?type=PCI-DSS');
+        if (res.ok) renderTable('Compliance Field Mapping (PCI-DSS)', [
+          { key: 'compliance', label: 'Compliance Field' },
+          { key: 'system', label: 'System Field' },
+          { key: 'note', label: 'Note' },
+        ], await res.json());
+      } else if (tab === 'schedules') {
+        const res = await window.apiFetch('/api/reports/schedules');
+        if (res.ok) renderTable('Scheduled Reports', [
+          { key: 'id', label: 'ID' },
+          { key: 'name', label: 'Name' },
+          { key: 'type', label: 'Type' },
+          { key: 'schedule', label: 'Schedule' },
+          { key: 'recipients', label: 'Recipients' },
+          { key: 'nextRun', label: 'Next Run' },
+          { key: 'status', label: 'Enabled' },
+        ], await res.json());
+      } else if (tab === 'audit') {
+        const res = await window.apiFetch('/api/reports/auditlog');
+        if (res.ok) renderTable('Report Audit Log', [
+          { key: 'user', label: 'User' },
+          { key: 'action', label: 'Action' },
+          { key: 'time', label: 'Timestamp' },
+          { key: 'report', label: 'Report' },
+        ], await res.json());
+      } else if (tab === 'access') {
+        const res = await window.apiFetch('/api/reports/access');
+        if (res.ok) renderTable('Report Access Control', [
+          { key: 'user', label: 'User' },
+          { key: 'group', label: 'Group' },
+          { key: 'tenant', label: 'Tenant' },
+        ], await res.json());
+      }
+    }
+
+    document.querySelectorAll('.rep-tab').forEach((b) => {
+      b.addEventListener('click', () => loadTab(b.dataset.tab));
+    });
+
+    document.getElementById('export-compliance-btn').addEventListener('click', async () => {
+      const res = await window.apiFetch('/api/reports/export-compliance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type_: 'PCI-DSS' }),
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'open-ngfw-compliance.pdf';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    window.addEventListener('open-ngfw:token-updated', () => loadTab(activeTab));
+    window.addEventListener('open-ngfw:refresh', () => loadTab(activeTab));
+    loadTab('compliance');
+  </script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+[Unit]
+Description=GateKeeper NGFW - verificacao periodica de notificacoes webhook
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

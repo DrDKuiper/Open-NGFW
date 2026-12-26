@@ -1,0 +1,10 @@
+[Unit]
+Description=GateKeeper NGFW — atualização mensal da base GeoIP
+
+[Timer]
+OnCalendar=*-*-03 04:30
+RandomizedDelaySec=3h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

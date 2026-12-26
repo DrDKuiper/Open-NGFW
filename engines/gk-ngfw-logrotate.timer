@@ -1,0 +1,7 @@
+[Unit]
+Description=GateKeeper NGFW - gira os logs do Suricata de hora em hora se passarem do limite
+[Timer]
+OnCalendar=hourly
+Persistent=true
+[Install]
+WantedBy=timers.target

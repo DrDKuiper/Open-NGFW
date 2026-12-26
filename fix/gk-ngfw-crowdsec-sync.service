@@ -1,0 +1,17 @@
+[Unit]
+Description=GateKeeper NGFW — leva as decisões do CrowdSec para o nftables
+After=crowdsec.service
+Requires=crowdsec.service
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/gk-ngfw-fix/crowdsec.py sync
+ExecStopPost=-/usr/sbin/nft delete table ip gk_crowdsec
+Restart=always
+RestartSec=10
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=256M
+[Install]
+WantedBy=multi-user.target

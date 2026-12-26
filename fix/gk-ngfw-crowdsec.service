@@ -1,0 +1,5 @@
+[Unit]
+Description=GateKeeper NGFW — situação do CrowdSec para o painel
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/gk-ngfw-fix/crowdsec.py status

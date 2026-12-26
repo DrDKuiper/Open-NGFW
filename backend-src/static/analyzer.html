@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Analyzer - Open-NGFW</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+  <link href="/static/ngfw.css" rel="stylesheet">
+  <script src="/static/common.js"></script>
+</head>
+<body class="ngfw-body">
+  <div id="sidebar-container"></div>
+
+  <div class="ngfw-shell-main">
+    <header class="ngfw-topbar">
+      <div class="ngfw-topbar-left">
+        <span class="font-semibold text-slate-200">Open-NGFW</span>
+        <span class="ngfw-breadcrumb-sep">/</span>
+        <span class="font-semibold text-white">Traffic &amp; Security Analyzer</span>
+      </div>
+      <div class="ngfw-topbar-right">
+        <span class="text-xs text-slate-300 flex items-center gap-1.5">
+          <i class="fa-solid fa-user-circle"></i> admin
+        </span>
+      </div>
+    </header>
+
+    <main class="ngfw-main-content space-y-4">
+      <div id="analyzer-notice" class="hidden ngfw-card p-4 text-xs text-amber-800 bg-amber-50 border-amber-300">
+        Click "Set API Token" in the top bar to load live traffic and security analytics.
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="ngfw-card">
+          <div class="ngfw-card-header">
+            <div class="ngfw-card-title"><i class="fa-solid fa-wave-square text-sky-600"></i> Traffic Throughput</div>
+          </div>
+          <div class="ngfw-card-body h-52"><canvas id="azTrafficChart"></canvas></div>
+        </div>
+
+        <div class="ngfw-card">
+          <div class="ngfw-card-header">
+            <div class="ngfw-card-title"><i class="fa-solid fa-chart-pie text-emerald-600"></i> Application Breakdown</div>
+          </div>
+          <div class="ngfw-card-body h-52"><canvas id="azAppChart"></canvas></div>
+        </div>
+
+        <div class="ngfw-card">
+          <div class="ngfw-card-header">
+            <div class="ngfw-card-title"><i class="fa-solid fa-shield-virus text-red-600"></i> Security Events</div>
+          </div>
+          <div class="ngfw-card-body h-52"><canvas id="azSecChart"></canvas></div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="ngfw-card">
+          <div class="ngfw-card-header">
+            <div class="ngfw-card-title"><i class="fa-solid fa-users text-sky-600"></i> Top Bandwidth Users</div>
+          </div>
+          <div class="ngfw-table-wrap">
+            <table class="ngfw-table tabular-nums">
+              <thead><tr><th>User</th><th>Bandwidth</th></tr></thead>
+              <tbody id="az-users-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="ngfw-card">
+          <div class="ngfw-card-header">
+            <div class="ngfw-card-title"><i class="fa-solid fa-bolt text-amber-600"></i> Anomaly Trend</div>
+          </div>
+          <div class="ngfw-card-body h-44"><canvas id="azAnomalyChart"></canvas></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    let charts = {};
+    function destroyChart(id) { if (charts[id]) charts[id].destroy(); }
+
+    async function loadAnalyzer() {
+      const notice = document.getElementById('analyzer-notice');
+      if (!window.getNgfwToken || !window.getNgfwToken()) {
+        notice.classList.remove('hidden');
+        return;
+      }
+      notice.classList.add('hidden');
+
+      const [tRes, aRes, sRes, uRes, anRes] = await Promise.all([
+        window.apiFetch('/api/reports/traffic-stats'),
+        window.apiFetch('/api/reports/application-stats'),
+        window.apiFetch('/api/reports/security-stats'),
+        window.apiFetch('/api/reports/user-stats'),
+        window.apiFetch('/api/reports/anomaly-stats'),
+      ]);
+      if (!tRes.ok) return;
+
+      const [traffic, apps, sec, users, anomalies] = await Promise.all([
+        tRes.json(), aRes.json(), sRes.json(), uRes.json(), anRes.json(),
+      ]);
+
+      destroyChart('t');
+      charts.t = new Chart(document.getElementById('azTrafficChart').getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels: traffic.map((x) => x.time),
+          datasets: [
+            { label: 'Incoming', data: traffic.map((x) => x.incoming), backgroundColor: '#1b75d0' },
+            { label: 'Outgoing', data: traffic.map((x) => x.outgoing), backgroundColor: '#16a34a' },
+          ],
+        },
+        options: { responsive: true, maintainAspectRatio: false },
+      });
+
+      destroyChart('a');
+      charts.a = new Chart(document.getElementById('azAppChart').getContext('2d'), {
+        type: 'doughnut',
+        data: {
+          labels: apps.map((x) => x.protocol),
+          datasets: [{ data: apps.map((x) => x.bytes), backgroundColor: ['#1b75d0', '#16a34a', '#d97706', '#dc2626'] }],
+        },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '60%' },
+      });
+
+      destroyChart('s');
+      charts.s = new Chart(document.getElementById('azSecChart').getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels: sec.map((x) => x.name),
+          datasets: [{ label: 'Blocked', data: sec.map((x) => x.value), backgroundColor: '#dc2626' }],
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } },
+      });
+
+      destroyChart('an');
+      charts.an = new Chart(document.getElementById('azAnomalyChart').getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: anomalies.map((x) => x.time),
+          datasets: [{ label: 'Anomaly Score', data: anomalies.map((x) => x.value), borderColor: '#d97706', backgroundColor: 'rgba(217,119,6,0.12)', fill: true }],
+        },
+        options: { responsive: true, maintainAspectRatio: false },
+      });
+
+      const uBody = document.getElementById('az-users-body');
+      uBody.replaceChildren();
+      users.forEach((u) => {
+        const tr = document.createElement('tr');
+        const td1 = document.createElement('td'); td1.textContent = u.user || '-';
+        const td2 = document.createElement('td'); td2.textContent = `${u.bandwidth} B`;
+        tr.appendChild(td1); tr.appendChild(td2);
+        uBody.appendChild(tr);
+      });
+    }
+
+    window.addEventListener('open-ngfw:token-updated', loadAnalyzer);
+    window.addEventListener('open-ngfw:refresh', loadAnalyzer);
+    loadAnalyzer();
+  </script>
+</body>
+</html>

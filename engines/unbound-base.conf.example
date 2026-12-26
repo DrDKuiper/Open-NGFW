@@ -1,0 +1,13 @@
+# Resolvedor DNS da LAN do gateway. AJUSTE interface e redes antes de usar.
+server:
+    interface: 10.10.0.1            # IP da placa LAN do gateway
+    access-control: 10.10.0.0/24 allow
+    access-control: 127.0.0.0/8 allow
+    access-control: 0.0.0.0/0 refuse
+    hide-identity: yes
+    hide-version: yes
+    prefetch: yes
+    log-local-actions: yes          # registra as respostas locais (bloqueios) no log do Unbound
+forward-zone:
+    name: "."
+    forward-addr: 10.0.0.254      # DNS de saída (ajuste)

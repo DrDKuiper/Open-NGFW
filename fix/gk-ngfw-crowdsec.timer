@@ -1,0 +1,7 @@
+[Unit]
+Description=GateKeeper NGFW — situação do CrowdSec para o painel
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+[Install]
+WantedBy=timers.target

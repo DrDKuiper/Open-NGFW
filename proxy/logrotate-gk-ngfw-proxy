@@ -1,0 +1,12 @@
+# Log de navegação do proxy: 180 dias
+/var/log/squid/gk/access.log {
+    su proxy ngfw
+    daily
+    rotate 180
+    maxage 180
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}

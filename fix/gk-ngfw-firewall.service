@@ -1,0 +1,10 @@
+[Unit]
+Description=GateKeeper NGFW - carrega as regras confirmadas e liga o roteamento
+After=ufw.service systemd-networkd.service
+Wants=ufw.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /usr/local/lib/gk-ngfw-fix/firewall.py boot
+[Install]
+WantedBy=multi-user.target

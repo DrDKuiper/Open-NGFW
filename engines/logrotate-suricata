@@ -1,0 +1,28 @@
+# GateKeeper NGFW: o eve.json cresce GBs por dia. gk-ngfw-logrotate.timer roda de hora em hora para o maxsize valer.
+/var/log/suricata/eve.json /var/log/suricata/stats.log /var/log/suricata/suricata.log {
+	su root root
+	daily
+	maxsize 1G
+	rotate 180
+	maxage 90
+	missingok
+	notifempty
+	compress
+	delaycompress
+	copytruncate
+	sharedscripts
+	postrotate
+		/usr/bin/kill -HUP $(cat /run/suricata.pid 2>/dev/null) 2>/dev/null || true
+	endscript
+}
+# só alertas, pequeno: o painel conta as últimas 24 h a partir dele e do .1
+/var/log/suricata/fast.log {
+	weekly
+	maxsize 50M
+	rotate 52
+	missingok
+	notifempty
+	compress
+	delaycompress
+	copytruncate
+}

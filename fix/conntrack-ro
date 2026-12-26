@@ -1,0 +1,11 @@
+#!/bin/sh
+# conntrack para o painel (instalado por gk-ngfw-fix). Root usa o programa real; os demais usuários só LEEM a cópia
+# periódica gravada por gk-ngfw-conntrack-snapshot.timer. Nenhuma opção que altere a tabela é aceita.
+if [ "$(id -u)" = 0 ]; then exec /usr/sbin/conntrack "$@"; fi
+T=/run/gk-ngfw-conntrack/table
+case "$*" in
+  "-L -o extended"|"-L") [ -r "$T" ] && exec cat "$T" ;;
+  "-C") [ -r "$T" ] && exec wc -l < "$T" ;;
+esac
+echo "conntrack (somente leitura): opção não permitida ou cópia indisponível" >&2
+exit 1

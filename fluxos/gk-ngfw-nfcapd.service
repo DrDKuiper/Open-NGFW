@@ -1,0 +1,24 @@
+[Unit]
+Description=GateKeeper NGFW - coletor de fluxos (IPFIX/NetFlow) do roteador de borda
+After=network-online.target
+[Service]
+User=ngfw
+Group=ngfw
+StateDirectory=gk-fluxos
+StateDirectoryMode=0750
+ExecStart=/usr/bin/nfcapd -p 4739 -w /var/lib/gk-fluxos -t 60
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=512M
+CPUWeight=50
+[Install]
+WantedBy=multi-user.target

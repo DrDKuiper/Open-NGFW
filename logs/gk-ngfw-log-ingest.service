@@ -1,0 +1,30 @@
+[Unit]
+Description=GateKeeper NGFW - grava os logs no banco (ClickHouse)
+After=clickhouse-server.service ngfw-backend.service
+Wants=clickhouse-server.service
+[Service]
+User=ngfw
+Group=ngfw
+EnvironmentFile=/opt/open-ngfw/run/frontend.env
+Environment=GK_LOG_DAYS=365 GK_LOG_MAX_GB=120
+LoadCredential=ingest.key:/etc/gk-ngfw-logs/ingest.key
+ExecStart=/usr/bin/node --max-old-space-size=192 /usr/local/lib/gk-ngfw-logs/gk-log-ingest.js
+Restart=always
+RestartSec=10
+Nice=5
+MemoryMax=400M
+StateDirectory=gk-ngfw-logs
+StateDirectoryMode=0750
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+[Install]
+WantedBy=multi-user.target

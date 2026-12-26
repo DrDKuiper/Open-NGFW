@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Instala no GATEWAY os arquivos que o Open-NGFW gera para o Suricata (IPS) e o Unbound (filtro web), valida e recarrega.
+# Esta é a única parte privilegiada: a API/painel só GERA arquivos, nunca reinicia serviço.
+#   gk-ngfw-engines plan            mostra o que mudaria (padrão, não altera nada)
+#   gk-ngfw-engines apply           instala, valida e recarrega; volta tudo se a validação falhar
+#   gk-ngfw-engines status
+# Variáveis: GK_ENGINES_DIR (origem), GK_ROOT (prefixo de instalação, para testes), GK_SKIP_SERVICES=1 (não mexe em serviços)
+set -euo pipefail
+SRC="${GK_ENGINES_DIR:-/var/lib/open-ngfw/engines}"
+ROOT="${GK_ROOT:-}"
+SKIP_SVC="${GK_SKIP_SERVICES:-0}"
+BK="$ROOT/var/lib/gk-ngfw/engines-backup/$(date +%Y%m%d-%H%M%S)"
+
+# origem -> destino
+MAP=(
+  "suricata/open-ngfw.yaml|/etc/suricata/open-ngfw.yaml"
+  "suricata/disable.conf|/etc/suricata/disable.conf"
+  "suricata/suricata-dropin.conf|/etc/systemd/system/suricata.service.d/open-ngfw.conf"
+  "unbound/open-ngfw-webfilter.conf|/etc/unbound/unbound.conf.d/open-ngfw-webfilter.conf"
+)
+
+cmd="${1:-plan}"
+[ "$cmd" = status ] && {
+  for u in suricata unbound clamav-daemon; do printf '%-14s %s\n' "$u" "$(systemctl is-active "$u" 2>/dev/null || echo inativo)"; done; exit 0; }
+[ "$cmd" = plan ] || [ "$cmd" = apply ] || { echo "uso: $0 plan|apply|status"; exit 2; }
+[ "$cmd" = apply ] && [ "$ROOT" = "" ] && [ "$(id -u)" != 0 ] && { echo "rode como root"; exit 1; }
+
+# Cópia de trabalho: os arquivos de origem pertencem ao usuário do painel; lê uma vez com O_NOFOLLOW (sem seguir symlinks)
+# para um diretório só do root e valida semanticamente disable.conf e open-ngfw-webfilter.conf.
+STAGE=$(mktemp -d /var/tmp/gk-engines.XXXXXX); chmod 700 "$STAGE"; trap 'rm -rf "$STAGE"' EXIT
+python3 -I - "$SRC" "$STAGE" <<'PY' || { echo "ERRO: origem dos motores recusada"; exit 1; }
+import os, re, stat, sys
+
+src_root = os.path.realpath(sys.argv[1])
+stage_root = sys.argv[2]
+files = [
+    "suricata/open-ngfw.yaml",
+    "suricata/disable.conf",
+    "unbound/open-ngfw-webfilter.conf",
+]
+
+def safe_read(rel):
+    p = os.path.join(src_root, rel)
+    parent = os.path.realpath(os.path.dirname(p))
+    if not (parent == src_root or parent.startswith(src_root + os.sep)):
+        raise SystemExit(f"caminho fora da origem: {rel}")
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise SystemExit(f"ausente ou inválido ({rel}): {e}")
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 16 * 1024 * 1024:
+            raise SystemExit(f"arquivo não regular ou grande demais: {rel}")
+        data = f.read()
+    if re.search(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", data):
+        raise SystemExit(f"caracteres de controle proibidos em: {rel}")
+    return data.decode("utf-8")
+
+def check_disable_conf(text):
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if re.fullmatch(r"\d+(?:,\d+)*", line):
+            continue
+        if re.fullmatch(r"group:[A-Za-z0-9_.-]+\.rules", line):
+            continue
+        if line.startswith("re:"):
+            pat = line[3:]
+            if not pat or len(pat) > 256:
+                raise SystemExit(f"disable.conf:{lineno}: padrão re: inválido")
+            if pat in (".*", ".+", "^", "$", "^.*$", "^.+$", ".*$"):
+                raise SystemExit(f"disable.conf:{lineno}: padrão re: amplo demais recusado")
+            continue
+        raise SystemExit(f"disable.conf:{lineno}: linha inválida: {line[:80]}")
+
+DOMAIN_RE = re.compile(r"^(?=.{1,253}\.?$)(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)*[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?\Z")
+LZ_TYPES = {"always_nxdomain", "always_refuse", "static", "redirect", "transparent", "typetransparent"}
+LD_RE = re.compile(r'^local-data:\s*"([A-Za-z0-9_.-]+)\s+(?:\d{1,9}\s+)?(?:IN\s+)?(A|AAAA|CNAME)\s+([A-Za-z0-9_.:-]+)"\Z')
+LZ_RE = re.compile(r'^local-zone:\s*"([A-Za-z0-9_.-]+)"\s+(always_nxdomain|always_refuse|static|redirect|transparent|typetransparent)\Z')
+
+def check_unbound_conf(text):
+    import ipaddress
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#") or line == "server:":
+            continue
+        m = LZ_RE.fullmatch(line)
+        if m:
+            if not DOMAIN_RE.fullmatch(m.group(1)):
+                raise SystemExit(f"webfilter.conf:{lineno}: domínio inválido em local-zone")
+            continue
+        m = LD_RE.fullmatch(line)
+        if m:
+            name, rtype, val = m.group(1), m.group(2), m.group(3)
+            if not DOMAIN_RE.fullmatch(name):
+                raise SystemExit(f"webfilter.conf:{lineno}: domínio inválido em local-data")
+            if rtype in ("A", "AAAA"):
+                try:
+                    ip = ipaddress.ip_address(val)
+                except ValueError:
+                    raise SystemExit(f"webfilter.conf:{lineno}: IP inválido em local-data")
+                if (rtype == "A") != (ip.version == 4):
+                    raise SystemExit(f"webfilter.conf:{lineno}: família IP incompatível com {rtype}")
+            else:
+                if not DOMAIN_RE.fullmatch(val):
+                    raise SystemExit(f"webfilter.conf:{lineno}: destino CNAME inválido")
+            continue
+        raise SystemExit(f"webfilter.conf:{lineno}: diretiva não permitida: {line[:80]}")
+
+for rel in files:
+    txt = safe_read(rel)
+    if rel == "suricata/disable.conf":
+        check_disable_conf(txt)
+    elif rel == "unbound/open-ngfw-webfilter.conf":
+        check_unbound_conf(txt)
+    dst = os.path.join(stage_root, rel)
+    os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+    with open(dst, "w", encoding="utf-8") as f:
+        f.write(txt)
+PY
+# O overlay gerado traz só vars.address-groups.HOME_NET/EXTERNAL_NET e nfq. Com --include o Suricata SUBSTITUI o bloco
+# "vars" inteiro (perdendo HTTP_PORTS etc., e milhares de regras deixam de compilar). Monta o overlay completo a partir
+# das vars do suricata.yaml base e aceita do gerado apenas as chaves esperadas.
+BASE_YAML="${GK_SURICATA_BASE:-$ROOT/etc/suricata/suricata.yaml}"
+if [ -f "$BASE_YAML" ]; then
+  python3 -I - "$STAGE/suricata/open-ngfw.yaml" "$BASE_YAML" <<'PY' || { echo "ERRO: overlay do Suricata inválido"; exit 1; }
+import sys, yaml, re
+ov_path, base_path = sys.argv[1], sys.argv[2]
+ov = yaml.safe_load(open(ov_path)) or {}
+base = yaml.safe_load(open(base_path)) or {}
+if set(ov) - {"vars", "nfq"}: raise SystemExit("chaves inesperadas: %s" % sorted(set(ov) - {"vars", "nfq"}))
+ag = (ov.get("vars") or {}).get("address-groups") or {}
+if set(ov.get("vars") or {}) - {"address-groups"} or set(ag) - {"HOME_NET", "EXTERNAL_NET"}: raise SystemExit("vars inesperadas")
+for k, v in ag.items():
+    if not isinstance(v, str) or not re.fullmatch(r"[\[\]0-9A-Fa-f.:/,!$ _A-Z-]{1,4000}", v): raise SystemExit("valor inválido em %s" % k)
+nfq = ov.get("nfq") or {}
+if set(nfq) - {"mode", "fail-open"}: raise SystemExit("nfq inesperado")
+vars_ = base.get("vars") or {}
+vars_.setdefault("address-groups", {}).update(ag)
+out = {"vars": vars_}
+if nfq:
+    n = dict(base.get("nfq") or {}); n.update(nfq); out["nfq"] = n
+with open(ov_path, "w") as f:
+    f.write("%YAML 1.1\n---\n# Gerado pelo Open-NGFW e completado por gk-ngfw-engines com as vars do suricata.yaml.\n")
+    yaml.safe_dump(out, f, default_flow_style=False, sort_keys=False)
+PY
+fi
+python3 -I "${GK_FIX_LIB:-/usr/local/lib/gk-ngfw-fix}/ids.py" stage "$STAGE/suricata" || exit 1
+SRC="$STAGE"
+
+changed=()
+for m in "${MAP[@]}"; do
+  s="$SRC/${m%%|*}"; d="$ROOT${m##*|}"
+  [ -f "$s" ] || { echo "ausente na origem (rode 'Gerar arquivos' no painel): $s"; exit 1; }
+  # nunca instalar arquivo com caracteres de controle fora de \n e \t
+  if LC_ALL=C grep -qP '[\x00-\x08\x0b\x0c\x0e-\x1f]' "$s"; then echo "ERRO: $s contém caracteres de controle"; exit 1; fi
+  if [ -f "$d" ] && cmp -s "$s" "$d"; then printf '  = %s (sem mudança)\n' "${m##*|}"; else printf '  ~ %s (%s bytes)\n' "${m##*|}" "$(stat -c %s "$s")"; changed+=("$m"); fi
+done
+[ "${#changed[@]}" -gt 0 ] || { echo "Nada a fazer."; exit 0; }
+[ "$cmd" = plan ] && { echo "Simulação. Para instalar: $0 apply"; exit 0; }
+
+mkdir -p "$BK"
+restore() {
+  echo "!! revertendo"
+  for m in "${changed[@]}"; do d="$ROOT${m##*|}"; b="$BK/$(echo "${m##*|}" | tr / _)"
+    if [ -f "$b" ]; then cp -p "$b" "$d"; elif [ -f "$BK/$(echo "${m##*|}" | tr / _).novo" ]; then rm -f "$d"; fi
+  done
+}
+for m in "${changed[@]}"; do
+  d="$ROOT${m##*|}"; key="$(echo "${m##*|}" | tr / _)"
+  if [ -f "$d" ]; then cp -p "$d" "$BK/$key"; else : > "$BK/$key.novo"; fi
+  mkdir -p "$(dirname "$d")"; install -m 0644 "$SRC/${m%%|*}" "$d.tmp" && mv "$d.tmp" "$d"
+done
+
+if [ "$SKIP_SVC" != 1 ]; then
+  ok=1
+  if command -v suricata >/dev/null; then
+    suricata -T -c /etc/suricata/suricata.yaml --include /etc/suricata/open-ngfw.yaml >/dev/null 2>&1 || { echo "suricata -T REJEITOU a configuração"; ok=0; }
+  fi
+  if [ $ok = 1 ] && command -v unbound-checkconf >/dev/null; then
+    unbound-checkconf >/dev/null 2>&1 || { echo "unbound-checkconf REJEITOU a configuração"; ok=0; }
+  fi
+  if [ $ok = 0 ]; then restore; exit 1; fi
+  systemctl daemon-reload
+  systemctl restart suricata && echo "suricata reiniciado" || { echo "suricata não subiu"; restore; systemctl daemon-reload; systemctl restart suricata || true; exit 1; }
+  if systemctl is-active --quiet unbound; then systemctl reload unbound 2>/dev/null || systemctl restart unbound; echo "unbound recarregado"; fi
+fi
+echo "Aplicado. Backup em $BK"

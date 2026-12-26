@@ -1,0 +1,6 @@
+[Unit]
+Description=GateKeeper NGFW - observa pedidos de correção do painel
+[Path]
+DirectoryNotEmpty=/var/lib/gk-ngfw-fix/requests
+[Install]
+WantedBy=paths.target

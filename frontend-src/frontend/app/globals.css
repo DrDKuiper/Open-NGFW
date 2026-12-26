@@ -1,0 +1,297 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================================
+   DESIGN SYSTEM — UTM Open-NGFW Professional
+   Paleta profissional: Slate/Stone escura + tons de segurança (verde, vermelho, amarelo, azul, roxo)
+   ============================================================================ */
+
+@layer base {
+  :root {
+    /* Backgrounds */
+    --background: 214 32% 97%;        /* cinza azulado claro */
+    --foreground: 222.2 47.4% 11.2%;  /* quase preto */
+
+    /* Cards e superfícies elevadas */
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 47.4% 11.2%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 47.4% 11.2%;
+
+    /* Primário — Azul de segurança corporativa */
+    --primary: 217 91% 53%;
+    --primary-foreground: 210 40% 98%;
+
+    --primary-hover: 217 91% 45%;
+    --primary-glow: 217 91% 60%;
+
+    /* Secundário — Cinza claro */
+    --secondary: 214 28% 94%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+
+    --muted: 214 28% 94.5%;
+    --muted-foreground: 215.4 16.3% 43%;
+
+    --accent: 214 30% 93.5%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 214 24% 88%;
+    --input: 214 24% 86%;
+    --ring: 217 91% 53%;
+
+    --radius: 0.625rem;
+
+    /* Tons de segurança para status/alertas */
+    --success: 152 69% 40%;
+    --success-foreground: 144.9 80.4% 10%;
+
+    --warning: 38 92% 50%;
+    --warning-foreground: 48 96% 10%;
+
+    --danger: 347 77% 50%;
+    --danger-foreground: 210 40% 98%;
+
+    --info: 217 91% 53%;
+    --info-foreground: 210 40% 98%;
+
+    --sidebar: 223 47% 8%;      /* azul-ardósia profundo */
+    --sidebar-foreground: 210 40% 98%;
+    --sidebar-accent: 217 91% 60%;
+    --sidebar-border: 217 28% 16%;
+
+    --header: 0 0% 100%;
+    --header-foreground: 222.2 47.4% 11.2%;
+    --header-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.06);
+
+    --chart-1: 217 91% 53%;
+    --chart-2: 173 80% 36%;
+    --chart-3: 38 92% 50%;
+    --chart-4: 152 69% 40%;
+    --chart-5: 347 77% 50%;
+  }
+
+  .dark {
+    --background: 222 44% 6.5%;
+    --foreground: 210 40% 96%;
+
+    --card: 222 40% 10.2%;
+    --card-foreground: 210 40% 96%;
+
+    --popover: 222 38% 12%;
+    --popover-foreground: 210 40% 96%;
+
+    --primary: 217 91% 60%;
+    --primary-foreground: 222 47% 7%;
+
+    --primary-hover: 217 91% 67%;
+    --primary-glow: 217 91% 45%;
+
+    --secondary: 217 28% 16%;
+    --secondary-foreground: 210 40% 96%;
+
+    --muted: 217 28% 15.5%;
+    --muted-foreground: 215 20% 66%;
+
+    --accent: 217 28% 17%;
+    --accent-foreground: 210 40% 96%;
+
+    --destructive: 347 68% 42%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217 28% 18%;
+    --input: 217 28% 19%;
+    --ring: 217 91% 60%;
+
+    --radius: 0.625rem;
+
+    --success: 152 69% 44%;
+    --success-foreground: 144.9 80.4% 10%;
+
+    --warning: 38 92% 52%;
+    --warning-foreground: 48 96% 10%;
+
+    --danger: 347 77% 58%;
+    --danger-foreground: 210 40% 98%;
+
+    --info: 217 91% 60%;
+    --info-foreground: 222 47% 7%;
+
+    --sidebar: 223 47% 8%;
+    --sidebar-foreground: 210 40% 96%;
+    --sidebar-accent: 217 91% 60%;
+    --sidebar-border: 217 28% 16%;
+
+    --header: 222 44% 8%;
+    --header-foreground: 210 40% 96%;
+
+    --chart-1: 217 91% 60%;
+    --chart-2: 173 75% 42%;
+    --chart-3: 38 92% 54%;
+    --chart-4: 152 69% 44%;
+    --chart-5: 347 77% 58%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "rlig" 1, "calt" 0;
+    caret-color: hsl(var(--primary));
+    text-underline-offset: 3px;
+  }
+  ::selection {
+    background: hsl(var(--primary) / 0.24);
+    color: hsl(var(--foreground));
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* Utilitários de superfície e séries */
+/* séries de tráfego (validadas para daltonismo e contraste nos dois temas) */
+:root { --serie-in: #2563eb; --serie-out: #0d9488; }
+.dark { --serie-in: #3b82f6; --serie-out: #14b8a6; }
+
+@layer utilities {
+  .soc-card {
+    box-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 8px 20px -14px rgb(15 23 42 / 0.14);
+  }
+  .dark .soc-card {
+    box-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.05), 0 10px 24px -18px rgb(0 0 0 / 0.65);
+  }
+  .text-balance {
+    text-wrap: balance;
+  }
+  .glass {
+    background: rgba(255, 255, 255, 0.65);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.8);
+  }
+  .dark .glass {
+    background: rgba(15, 23, 42, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .gradient-primary {
+    background: linear-gradient(135deg, hsl(var(--primary)), hsl(var(--primary-hover)));
+  }
+  .gradient-success {
+    background: linear-gradient(135deg, hsl(var(--success)), #15803d);
+  }
+  .gradient-danger {
+    background: linear-gradient(135deg, hsl(var(--danger)), #b91c1c);
+  }
+  .shadow-security {
+    box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.05), 0 4px 6px -4px rgb(0 0 0 / 0.05);
+  }
+  .shadow-card {
+    box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.04);
+  }
+  .nav-link-active {
+    @apply bg-blue-50 text-blue-700 border border-blue-200;
+  }
+  .dark .nav-link-active {
+    @apply bg-blue-900/20 text-blue-400 border-blue-500/30;
+  }
+}
+
+/* Scrollbar customizada */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.45);
+}
+
+/* Animações utilitárias SOC Precision (respeitam prefers-reduced-motion) */
+@keyframes gk-flow-dash {
+  to { stroke-dashoffset: -28; }
+}
+.gk-flow-dash {
+  stroke-dasharray: 6 8;
+  animation: gk-flow-dash 1.35s linear infinite;
+}
+
+@keyframes gk-live-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.48; transform: scale(0.86); }
+}
+.gk-live-dot {
+  animation: gk-live-dot 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes gk-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.gk-shimmer {
+  background: linear-gradient(90deg, hsl(var(--muted) / 0.5) 25%, hsl(var(--muted) / 0.9) 50%, hsl(var(--muted) / 0.5) 75%);
+  background-size: 200% 100%;
+  animation: gk-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes slide-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-slide-in {
+  animation: slide-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-fade-in {
+  animation: fade-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gk-flow-dash,
+  .gk-live-dot,
+  .gk-shimmer,
+  .animate-slide-in,
+  .animate-fade-in {
+    animation: none !important;
+  }
+}
+
+/* impressão dos relatórios: só o conteúdo, em fundo branco */
+@media print {
+  aside, header, nav, .print\:hidden { display: none !important; }
+  .lg\:pl-60 { padding-left: 0 !important; }
+  body { background: #fff !important; }
+  main { max-width: none !important; padding: 0 !important; }
+}
+
+/* tabela que não coube: cada linha vira um cartão (components/ResponsiveTables.tsx) */
+table[data-stack] { display: block; width: 100% !important; min-width: 0 !important; }
+table[data-stack] > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+table[data-stack] > tbody, table[data-stack] > tfoot { display: block; }
+table[data-stack] > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); gap: 0.625rem 1rem; padding: 0.875rem 1rem; }
+table[data-stack] > tbody > tr > td { display: block; min-width: 0; max-width: none !important; width: auto !important; padding: 0 !important; text-align: left !important; white-space: normal !important; overflow-wrap: anywhere; }
+table[data-stack] > tbody > tr > td::before { content: attr(data-label); display: block; margin-bottom: 0.125rem; font: 500 0.6875rem/1rem inherit; font-size: 0.6875rem; color: hsl(var(--muted-foreground)); }
+table[data-stack] > tbody > tr > td[data-label=""]::before, table[data-stack] > tbody > tr > td:not([data-label])::before { display: none; }
+table[data-stack] > tbody > tr > td:empty { display: none; }
+table[data-stack] > tbody > tr > td[colspan]:not([colspan="1"]), table[data-stack] > tbody > tr > td:last-child[data-label=""] { grid-column: 1 / -1; }
+table[data-stack] > tbody > tr > td .justify-end { justify-content: flex-start; }
+@media (max-width: 639px) { table[data-stack] > tbody > tr { grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr)); } }
+/* item de grade nunca mais largo que a coluna: gráfico e texto longo não empurram a página */
+main .grid > * { min-width: 0; }

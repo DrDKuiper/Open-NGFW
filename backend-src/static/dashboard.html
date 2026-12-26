@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Control Center - Open-NGFW</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+  <link href="/static/ngfw.css" rel="stylesheet">
+  <script src="/static/netops.js"></script>
+  <script src="/static/protect.js"></script>
+  <script src="/static/common.js"></script>
+</head>
+<body class="ngfw-body">
+  <div id="sidebar-backdrop" class="ngfw-sidebar-backdrop" onclick="window.toggleMobileSidebar && window.toggleMobileSidebar(false)"></div>
+  <div id="sidebar-container"></div>
+
+  <div class="ngfw-shell-main">
+    <header class="ngfw-topbar">
+      <div class="ngfw-topbar-left">
+        <button type="button" class="ngfw-mobile-menu-btn" onclick="window.toggleMobileSidebar && window.toggleMobileSidebar()" aria-label="Menu">
+          <i class="fa-solid fa-bars"></i>
+        </button>
+        <span class="font-semibold text-slate-200">Open-NGFW</span>
+        <span class="ngfw-breadcrumb-sep">/</span>
+        <span id="ngfw-breadcrumb" class="font-semibold text-white">Control Center</span>
+      </div>
+      <div class="ngfw-topbar-right">
+        <span class="text-xs text-slate-300 flex items-center gap-1.5">
+          <i class="fa-solid fa-user-circle"></i> admin
+        </span>
+      </div>
+    </header>
+
+    <main class="ngfw-main-content">
+      <div id="dashboard-overview">
+        <div id="ngfw-auth-banner"></div>
+
+        <!-- Top 3x2 Enterprise Control Center Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+          <!-- Widget 1: System & Engine Health -->
+          <div class="ngfw-card">
+            <div class="ngfw-card-header">
+              <div class="ngfw-card-title"><i class="fa-solid fa-server text-sky-600"></i> System &amp; Health</div>
+              <span id="cc-fw-badge" class="ngfw-badge ngfw-badge-slate">UNKNOWN</span>
+            </div>
+            <div class="ngfw-card-body text-xs space-y-2">
+              <div class="grid grid-cols-2 gap-y-1.5">
+                <span class="text-slate-500">Hostname</span>
+                <span id="cc-hostname" class="font-semibold text-slate-800 text-right">Open-NGFW</span>
+                <span class="text-slate-500">Mode</span>
+                <span id="cc-mode" class="font-semibold text-sky-700 text-right">NAT</span>
+                <span class="text-slate-500">Database</span>
+                <span class="text-right"><span class="ngfw-badge ngfw-badge-green">SQLCipher AES-256</span></span>
+                <span class="text-slate-500">Interfaces</span>
+                <span id="cc-ifaces-count" class="font-semibold text-slate-800 text-right tabular-nums">-</span>
+                <span class="text-slate-500">CPU / RAM</span>
+                <span id="cc-cpu-ram" class="font-semibold text-slate-800 text-right tabular-nums">-</span>
+                <span class="text-slate-500">Hosts / States</span>
+                <span id="cc-hosts-states" class="font-semibold text-slate-800 text-right tabular-nums">-</span>
+                <span class="text-slate-500">Gateway RTT</span>
+                <span id="cc-gw-rtt" class="font-semibold text-emerald-700 text-right tabular-nums">-</span>
+                <span class="text-slate-500">Uptime</span>
+                <span id="cc-uptime" class="font-semibold text-slate-800 text-right tabular-nums">-</span>
+              </div>
+              <div class="pt-1 border-t border-slate-100">
+                <div class="text-slate-400 text-[11px] mb-0.5">Preflight Backup</div>
+                <div id="cc-backup" class="font-mono text-[11px] text-slate-600 truncate">-</div>
+              </div>
+              <div class="pt-1 flex items-center justify-between gap-2">
+                <button id="cc-fw-toggle" type="button" class="ngfw-btn ngfw-btn-primary">Toggle Engine</button>
+                <button type="button" class="ngfw-btn ngfw-btn-secondary" onclick="showSection('system')">Backup &amp; Preflight</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Widget 2: Security Posture & Severity Rings -->
+          <div class="ngfw-card">
+            <div class="ngfw-card-header">
+              <div class="ngfw-card-title"><i class="fa-solid fa-shield-halved text-emerald-600"></i> Security &amp; Posture</div>
+              <button type="button" class="text-xs text-sky-700 hover:underline font-semibold" onclick="showSection('security_posture')">Details →</button>
+            </div>
+            <div class="ngfw-card-body">
+              <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100 text-xs">
+                <span class="text-slate-500">Posture Rating: <strong id="cc-posture-pct" class="text-slate-800">-</strong></span>
+                <span class="ngfw-badge ngfw-badge-blue">Grade <span id="cc-posture-grade" class="ml-1 font-bold">-</span></span>
+              </div>
+              <div class="grid grid-cols-4 gap-2 place-items-center py-1">
+                <div class="ngfw-kpi-ring ngfw-ring-critical">
+                  <span id="cc-sev-critical" class="text-lg font-bold">0</span>
+                  <span class="text-[10px] font-semibold">Critical</span>
+                </div>
+                <div class="ngfw-kpi-ring ngfw-ring-high">
+                  <span id="cc-sev-high" class="text-lg font-bold">0</span>
+                  <span class="text-[10px] font-semibold">High</span>
+                </div>
+                <div class="ngfw-kpi-ring ngfw-ring-medium">
+                  <span id="cc-sev-medium" class="text-lg font-bold">0</span>
+                  <span class="text-[10px] font-semibold">Medium</span>
+                </div>
+                <div class="ngfw-kpi-ring ngfw-ring-low">
+                  <span id="cc-sev-low" class="text-lg font-bold">0</span>
+                  <span class="text-[10px] font-semibold">Low</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Widget 3: Active Firewall Rules Summary -->
+          <div class="ngfw-card">
+            <div class="ngfw-card-header">
+              <div class="ngfw-card-title"><i class="fa-solid fa-fire-flame-curved text-orange-600"></i> Active Firewall Rules</div>
+              <button type="button" class="text-xs text-sky-700 hover:underline font-semibold" onclick="showSection('firewall_policy')">Manage →</button>
+            </div>
+            <div class="ngfw-card-body">
+              <div class="grid grid-cols-4 gap-2 text-center mb-3 tabular-nums">
+                <div class="bg-emerald-50 rounded p-1.5">
+                  <div id="cc-rules-allow" class="text-base font-bold text-emerald-700">0</div>
+                  <div class="text-[10px] text-emerald-800 font-semibold">Allow</div>
+                </div>
+                <div class="bg-red-50 rounded p-1.5">
+                  <div id="cc-rules-drop" class="text-base font-bold text-red-700">0</div>
+                  <div class="text-[10px] text-red-800 font-semibold">Drop</div>
+                </div>
+                <div class="bg-orange-50 rounded p-1.5">
+                  <div id="cc-rules-deny" class="text-base font-bold text-orange-700">0</div>
+                  <div class="text-[10px] text-orange-800 font-semibold">Deny</div>
+                </div>
+                <div class="bg-slate-100 rounded p-1.5">
+                  <div id="cc-rules-total" class="text-base font-bold text-slate-800">0</div>
+                  <div class="text-[10px] text-slate-600 font-semibold">Total</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-4">
+                <div class="w-24 h-24 shrink-0">
+                  <canvas id="ccRulesDonut"></canvas>
+                </div>
+                <div class="text-xs space-y-1.5 flex-1">
+                  <div class="flex justify-between">
+                    <span class="text-slate-500">NAT Rules</span>
+                    <span id="cc-nat-total" class="font-semibold tabular-nums">0</span>
+                  </div>
+                  <div class="flex justify-between">
+                    <span class="text-slate-500">Default Policy</span>
+                    <span class="ngfw-badge ngfw-badge-red">DROP</span>
+                  </div>
+                  <button type="button" class="ngfw-btn ngfw-btn-secondary w-full justify-center mt-1" onclick="showSection('export_ruleset')">
+                    <i class="fa-solid fa-file-code"></i> Export Ruleset
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Row: Traffic Insight, Interfaces & Recent Events -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- Widget 4: Traffic Insight -->
+          <div class="ngfw-card lg:col-span-5">
+            <div class="ngfw-card-header">
+              <div class="ngfw-card-title"><i class="fa-solid fa-chart-area text-sky-600"></i> Traffic Insight</div>
+              <button type="button" class="text-xs text-sky-700 hover:underline font-semibold" onclick="showSection('analyzer')">Analyzer →</button>
+            </div>
+            <div class="ngfw-card-body space-y-3">
+              <div class="h-40"><canvas id="ccTrafficChart"></canvas></div>
+              <div id="cc-app-bars" class="space-y-2 pt-2 border-t border-slate-100"></div>
+            </div>
+          </div>
+
+          <!-- Widget 5: Network Interfaces -->
+          <div class="ngfw-card lg:col-span-3">
+            <div class="ngfw-card-header">
+              <div class="ngfw-card-title"><i class="fa-solid fa-network-wired text-emerald-600"></i> Interfaces</div>
+              <button type="button" class="text-xs text-sky-700 hover:underline font-semibold" onclick="showSection('network_interfaces')">Configure →</button>
+            </div>
+            <div id="cc-iface-list" class="ngfw-card-body">
+              <div class="text-xs text-slate-400">Waiting for authentication...</div>
+            </div>
+          </div>
+
+          <!-- Widget 6: Recent System & Security Messages -->
+          <div class="ngfw-card lg:col-span-4">
+            <div class="ngfw-card-header">
+              <div class="ngfw-card-title"><i class="fa-solid fa-bell text-amber-600"></i> Recent Events</div>
+              <button type="button" class="text-xs text-sky-700 hover:underline font-semibold" onclick="showSection('traffic_logs')">Log Viewer →</button>
+            </div>
+            <div id="cc-events-feed" class="ngfw-card-body">
+              <div class="text-xs text-slate-400">Waiting for authentication...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dynamic SPA Section Container -->
+      <div id="dynamic-section-view" class="hidden"></div>
+      <div id="section-interfaces" class="hidden"></div>
+    </main>
+  </div>
+</body>
+</html>

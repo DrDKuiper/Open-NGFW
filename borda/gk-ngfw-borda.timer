@@ -1,0 +1,7 @@
+[Unit]
+Description=GateKeeper NGFW - bloqueios na borda, a cada minuto
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=60
+[Install]
+WantedBy=timers.target

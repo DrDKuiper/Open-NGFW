@@ -1,0 +1,16 @@
+[Unit]
+Description=GateKeeper NGFW - consolida os logs para os relatórios
+[Service]
+Type=oneshot
+User=ngfw
+Group=ngfw
+ExecStart=/usr/bin/python3 -I /usr/local/lib/gk-ngfw-fix/report.py
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=500M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/gk-ngfw-reports
+RestrictAddressFamilies=AF_UNIX

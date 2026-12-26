@@ -1,0 +1,17 @@
+[Unit]
+Description=GateKeeper NGFW - carrega o ruleset definitivo do Open-NGFW
+Documentation=https://github.com/hungtrungthinh/Open-NGFW
+Wants=network-pre.target
+Before=network-pre.target
+After=local-fs.target
+ConditionPathExists=/etc/gk-ngfw/active.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/gk-ngfw/active.nft
+ExecStop=/usr/sbin/nft delete table inet open_ngfw
+ExecStopPost=-/usr/sbin/nft delete table ip open_ngfw_nat
+
+[Install]
+WantedBy=multi-user.target

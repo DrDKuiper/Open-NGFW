@@ -1,0 +1,9 @@
+[Unit]
+Description=GateKeeper NGFW - desfaz mudança de rede não confirmada antes do reinício
+After=systemd-networkd.service
+ConditionPathExists=/var/lib/gk-ngfw-fix/netpending/meta.json
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gk-ngfw-fix fix net-rollback
+[Install]
+WantedBy=multi-user.target

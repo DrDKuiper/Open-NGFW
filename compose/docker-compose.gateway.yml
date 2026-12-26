@@ -1,0 +1,21 @@
+# Sobreposição ENDURECIDA para o gateway (usar junto do docker-compose.yml do projeto):
+#   docker compose -f docker-compose.yml -f docker-compose.gateway.yml up -d open-ngfw
+# NÃO sobe o serviço "preflight" (ele pode zerar o firewall do host no modo fresh).
+# NAO TESTADO: o compose do projeto só foi lido, nunca executado. Validar com `docker compose config` antes.
+services:
+  preflight:
+    profiles: ["nunca"]          # desativa o serviço (e o depends_on abaixo é removido)
+  open-ngfw:
+    depends_on: !reset []
+    restart: unless-stopped
+    environment:
+      OPEN_NGFW_BIND: "127.0.0.1:3000"        # só localhost; o acesso externo é por proxy com autenticação
+      OPEN_NGFW_INIT_MODE: "dry-run"          # nunca fresh/import neste host
+      OPEN_NGFW_CONFIRM_FLUSH: "no"
+      OPEN_NGFW_PRESERVE_SSH_PORT: "22"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./backups:/app/backups:ro
+      - /var/log/suricata/eve.json:/host/var/log/suricata/eve.json:ro   # alertas IDS vêm do Suricata do gateway
+      - /var/log/ufw.log:/host/var/log/ufw.log:ro

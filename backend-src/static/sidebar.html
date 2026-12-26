@@ -1,0 +1,119 @@
+<aside class="ngfw-sidebar">
+  <div class="ngfw-sidebar-brand">
+    <div class="ngfw-sidebar-brand-title">
+      <i class="fa-solid fa-shield-halved text-sky-400"></i>
+      <span>Open-NGFW</span>
+    </div>
+    <span class="ngfw-version-pill">v0.1</span>
+  </div>
+  <nav class="ngfw-nav-scroll">
+    <div class="ngfw-nav-group-label">Monitor &amp; Analyze</div>
+    <a class="ngfw-nav-item" data-nav="dashboard" onclick="showSection('dashboard', this)">
+      <i class="fa-solid fa-gauge-high"></i><span>Control Center</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="security_posture" onclick="showSection('security_posture', this)">
+      <i class="fa-solid fa-clipboard-check"></i><span>Security Posture</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="live_view" onclick="showSection('live_view', this)">
+      <i class="fa-solid fa-eye"></i><span>Firewall Live View</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="live_states" onclick="showSection('live_states', this)">
+      <i class="fa-solid fa-diagram-project"></i><span>Live States (Conntrack)</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="diagnostics" onclick="showSection('diagnostics', this)">
+      <i class="fa-solid fa-stethoscope"></i><span>Diagnostics</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="traffic_logs" onclick="showSection('traffic_logs', this)">
+      <i class="fa-solid fa-list-ul"></i><span>Traffic &amp; Logs</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="analyzer" onclick="showSection('analyzer', this)">
+      <i class="fa-solid fa-chart-line"></i><span>Analyzer</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="reports" onclick="showSection('reports', this)">
+      <i class="fa-solid fa-file-contract"></i><span>Reports</span>
+    </a>
+
+    <div class="ngfw-nav-group-label">Discovery &amp; L2</div>
+    <a class="ngfw-nav-item" data-nav="discovery_modules" onclick="showSection('discovery_modules', this)">
+      <i class="fa-solid fa-sliders"></i><span>Discovery Modules</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="hosts_vlan" onclick="showSection('hosts_vlan', this)">
+      <i class="fa-solid fa-sitemap"></i><span>Hosts by VLAN</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="lldp_topology" onclick="showSection('lldp_topology', this)">
+      <i class="fa-solid fa-circle-nodes"></i><span>LLDP &amp; Topology</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="vlans_gateways" onclick="showSection('vlans_gateways', this)">
+      <i class="fa-solid fa-layer-group"></i><span>VLANs &amp; Gateways</span>
+    </a>
+
+    <div class="ngfw-nav-group-label">Protect</div>
+    <a class="ngfw-nav-item" data-nav="firewall_policy" onclick="showSection('firewall_policy', this)">
+      <i class="fa-solid fa-fire-flame-curved"></i><span>Firewall Policy</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="virtual_ips" onclick="showSection('virtual_ips', this)">
+      <i class="fa-solid fa-arrows-left-right"></i><span>NAT / Virtual IPs</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="security" onclick="showSection('security', this)">
+      <i class="fa-solid fa-shield-virus"></i><span>Threat Feeds &amp; IPS</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="antivirus" onclick="showSection('antivirus', this)">
+      <i class="fa-solid fa-bug-slash"></i><span>Antivirus</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="web_filter" onclick="showSection('web_filter', this)">
+      <i class="fa-solid fa-filter"></i><span>Web Filter</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="app_control" onclick="showSection('app_control', this)">
+      <i class="fa-solid fa-shapes"></i><span>Application Control</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="dos_protection" onclick="showSection('dos_protection', this)">
+      <i class="fa-solid fa-shield-halved"></i><span>DoS Protection</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="traffic_shaper" onclick="showSection('traffic_shaper', this)">
+      <i class="fa-solid fa-gauge-high"></i><span>Traffic Shaper (QoS)</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="ssl_inspection" onclick="showSection('ssl_inspection', this)">
+      <i class="fa-solid fa-key"></i><span>SSL Inspection</span>
+    </a>
+
+    <div class="ngfw-nav-group-label">Configure</div>
+    <a class="ngfw-nav-item" data-nav="network_interfaces" onclick="showSection('network_interfaces', this)">
+      <i class="fa-solid fa-network-wired"></i><span>Network Interfaces</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="interface_groups" onclick="showSection('interface_groups', this)">
+      <i class="fa-solid fa-object-group"></i><span>Interface Groups</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="network" onclick="showSection('network', this)">
+      <i class="fa-solid fa-ethernet"></i><span>Physical Ports</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="static_routes" onclick="showSection('static_routes', this)">
+      <i class="fa-solid fa-route"></i><span>Routing Table</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="addresses" onclick="showSection('addresses', this)">
+      <i class="fa-solid fa-address-book"></i><span>Aliases &amp; Addresses</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="services" onclick="showSection('services', this)">
+      <i class="fa-solid fa-cubes"></i><span>Service Objects</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="dns_dhcp" onclick="showSection('dns_dhcp', this)">
+      <i class="fa-solid fa-globe"></i><span>DNS &amp; DHCP</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="ipsec_tunnels" onclick="showSection('ipsec_tunnels', this)">
+      <i class="fa-solid fa-lock"></i><span>VPN Tunnels</span>
+    </a>
+
+    <div class="ngfw-nav-group-label">System</div>
+    <a class="ngfw-nav-item" data-nav="integrations" onclick="showSection('integrations', this)">
+      <i class="fa-solid fa-plug"></i><span>Integrations Hub</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="system" onclick="showSection('system', this)">
+      <i class="fa-solid fa-server"></i><span>Preflight &amp; Backup</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="export_ruleset" onclick="showSection('export_ruleset', this)">
+      <i class="fa-solid fa-file-code"></i><span>Ruleset &amp; Config Backup</span>
+    </a>
+    <a class="ngfw-nav-item" data-nav="administrators" onclick="showSection('administrators', this)">
+      <i class="fa-solid fa-user-shield"></i><span>Administrators</span>
+    </a>
+  </nav>
+</aside>

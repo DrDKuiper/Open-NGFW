@@ -1,0 +1,62 @@
+services:
+  preflight:
+    build: .
+    image: open-ngfw:0.1.0
+    container_name: open-ngfw-preflight
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    user: "0:0"
+    entrypoint: ["/app/scripts/preflight.sh"]
+    command:
+      - "--mode=${OPEN_NGFW_INIT_MODE:-dry-run}"
+      - "--backup-dir=/app/backups"
+      - "--output=/app/data/preflight_snapshot.json"
+      - "--preserve-ssh-port=${OPEN_NGFW_PRESERVE_SSH_PORT:-22}"
+      - "--chown-uid=1001:1001"
+      - "--extra-chown=/app/logs"
+    environment:
+      OPEN_NGFW_INIT_MODE: "${OPEN_NGFW_INIT_MODE:-dry-run}"
+      OPEN_NGFW_CONFIRM_FLUSH: "${OPEN_NGFW_CONFIRM_FLUSH:-no}"
+      OPEN_NGFW_PRESERVE_SSH_PORT: "${OPEN_NGFW_PRESERVE_SSH_PORT:-22}"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./backups:/app/backups
+      - /etc/resolv.conf:/etc/resolv.conf:ro
+      # Optional host firewall config mounts (uncomment if present on host):
+      # - /etc/firewalld:/host/etc/firewalld:ro
+      # - /etc/ufw:/host/etc/ufw:ro
+
+  open-ngfw:
+    build: .
+    image: open-ngfw:0.1.0
+    container_name: open-ngfw
+    depends_on:
+      preflight:
+        condition: service_completed_successfully
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    group_add:
+      - "4"
+    env_file:
+      - .env
+    environment:
+      OPEN_NGFW_BIND: "${OPEN_NGFW_BIND:-127.0.0.1:3000}"
+      OPEN_NGFW_DB_PATH: "/app/data/open_ngfw.db"
+      OPEN_NGFW_PREFLIGHT_SNAPSHOT: "/app/data/preflight_snapshot.json"
+      OPEN_NGFW_INIT_MODE: "${OPEN_NGFW_INIT_MODE:-import}"
+      OPEN_NGFW_RESET_DB_ON_FRESH: "${OPEN_NGFW_RESET_DB_ON_FRESH:-false}"
+      OPEN_NGFW_LLDP_SOCKET: "/run/lldpd.socket"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./backups:/app/backups:ro
+      - /run/lldpd.socket:/run/lldpd.socket
+      - /var/log/ufw.log:/host/var/log/ufw.log:ro
+      # Optional Suricata EVE integration (uncomment if present on host):
+      # - /var/log/suricata/eve.json:/var/log/suricata/eve.json:ro
+    restart: unless-stopped

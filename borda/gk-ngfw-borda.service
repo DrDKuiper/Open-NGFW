@@ -1,0 +1,21 @@
+[Unit]
+Description=GateKeeper NGFW - envia bloqueios ao roteador de borda
+After=crowdsec.service network-online.target
+ConditionPathExists=/etc/gk-ngfw-borda/router.pass
+[Service]
+Type=oneshot
+DynamicUser=yes
+SupplementaryGroups=ngfw
+LoadCredential=router.pass:/etc/gk-ngfw-borda/router.pass
+LoadCredential=lapi.key:/etc/gk-ngfw-borda/lapi.key
+ExecStart=/usr/bin/python3 -I /usr/local/lib/gk-ngfw-borda/feed.py
+TimeoutStartSec=300
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost 10.0.0.254

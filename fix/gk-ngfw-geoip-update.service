@@ -1,0 +1,8 @@
+[Unit]
+Description=GateKeeper NGFW — atualiza a base GeoIP offline (DB-IP Lite)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gk-ngfw-fix fix geoip-update

@@ -1,0 +1,480 @@
+#!/usr/bin/env bash
+# gk-ngfw-fix — verificações e correções privilegiadas que o painel pode PEDIR, mas nunca executar sozinho.
+#
+#   gk-ngfw-fix check        roda todas as verificações e grava o estado em $STATE/status.json
+#   gk-ngfw-fix run          atende os pedidos do painel em $STATE/requests/ (um arquivo por correção) e verifica de novo
+#   gk-ngfw-fix fix <id>     aplica uma correção ou ação pela linha de comando
+#
+# Correções (FIXES) têm verificação e aparecem no aviso do painel. Ações (ACTIONS) são comandos fixos que o painel
+# dispara por botão: engines-start (instala a configuração gerada e liga o Suricata), suricata-stop e dns-apply
+# (grava no Unbound os registros DNS locais cadastrados no painel), geoip-update (base GeoIP offline DB-IP Lite) e
+# siem-apply (encaminha os alertas do Suricata ao syslog configurado em Integração SIEM, via rsyslog), proxy-apply
+# (gera a configuração do Squid com a política do filtro web e liga o proxy explícito) e proxy-stop.
+#
+# O painel (usuário ngfw) só consegue criar um arquivo vazio com o NOME de uma correção. Este script roda como root
+# (gk-ngfw-fix.service, acionado por gk-ngfw-fix.path) e só aceita os identificadores da lista FIXES abaixo:
+# nenhum conteúdo do pedido é lido nem executado.
+set -euo pipefail
+STATE=${GK_FIX_STATE:-/var/lib/gk-ngfw-fix}
+REQ="$STATE/requests"
+LOGDIR="$STATE/log"
+LIB=${GK_FIX_LIB:-/usr/local/lib/gk-ngfw-fix}   # conntrack-ro e unidades systemd instalados por instalar-fix.sh
+FIXES=(conntrack)
+ACTIONS=(engines-start suricata-stop dns-apply geoip-update siem-apply proxy-apply proxy-stop net-apply net-confirm net-rollback fw-check fw-apply fw-confirm fw-rollback fw-off route-apply vpn-apply dnsnet-apply av-apply av-update geo-apply crowdsec-apply quarantine-apply webhook-apply antidoh-apply qos-apply)
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+[ "$(id -u)" = 0 ] || { echo "rode como root"; exit 1; }
+install -d -m 0750 -o root -g ngfw "$STATE"; install -d -m 0770 -o root -g ngfw "$REQ"; install -d -m 0750 "$LOGDIR"
+
+# ---------------------------------------------------------------------------- conntrack
+# O backend roda sem capabilities e não pode ler a tabela do kernel. Em vez de dar CAP_NET_ADMIN a ele, o root grava
+# uma cópia periódica da tabela e um "conntrack" em /usr/local/sbin entrega essa cópia a quem não é root.
+CT_DIR=/run/gk-ngfw-conntrack
+check_conntrack() {
+  if ! [ -x /usr/sbin/conntrack ]; then echo "O programa conntrack não está instalado."; return 1; fi
+  if ! grep -q 'gk-ngfw-fix' /usr/local/sbin/conntrack 2>/dev/null; then
+    echo "O leitor da tabela para o painel não está instalado."; return 1; fi
+  if ! systemctl is-active --quiet gk-ngfw-conntrack-snapshot.timer; then echo "A cópia periódica da tabela não está ligada."; return 1; fi
+  local f="$CT_DIR/table" age
+  if ! [ -f "$f" ]; then echo "A cópia da tabela ainda não foi gerada."; return 1; fi
+  age=$(( $(date +%s) - $(stat -c %Y "$f") ))
+  if [ "$age" -gt 120 ]; then echo "A cópia da tabela está desatualizada (${age}s)."; return 1; fi
+  if ! runuser -u ngfw -- /usr/local/sbin/conntrack -L -o extended >/dev/null 2>&1; then echo "O usuário do painel ainda não consegue ler a tabela."; return 1; fi
+  echo "A tabela de conexões está disponível para o painel ($(wc -l < "$f") conexões na última cópia)."
+}
+fix_conntrack() {
+  [ -x /usr/sbin/conntrack ] || apt-get install -y -qq conntrack
+  install -m 0755 "$LIB/conntrack-ro" /usr/local/sbin/conntrack
+  install -m 0644 "$LIB/gk-ngfw-conntrack-snapshot.service" /etc/systemd/system/
+  install -m 0644 "$LIB/gk-ngfw-conntrack-snapshot.timer" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now gk-ngfw-conntrack-snapshot.timer
+  systemctl start gk-ngfw-conntrack-snapshot.service
+}
+
+# ---------------------------------------------------------------------------- motores (ações dos botões)
+# Instala os arquivos que o painel gerou (gk-ngfw-engines valida e reverte se falhar), aplica o disable.conf às regras
+# e deixa o Suricata ativo e habilitado no boot. A última linha da saída vira o resumo mostrado no painel.
+action_engines_start() {
+  local out; out=$(GK_ENGINES_DIR=/var/lib/open-ngfw/engines /usr/local/sbin/gk-ngfw-engines apply 2>&1) || { echo "$out"; case "$out" in *"Escolha em IPS"*) ;; *) echo "A configuração gerada foi recusada; nada foi alterado." ;; esac; return 1; }
+  echo "$out"
+  local rules=/var/lib/suricata/rules/suricata.rules
+  if [ -f /etc/suricata/disable.conf ] && { ! [ -f "$rules" ] || [ /etc/suricata/disable.conf -nt "$rules" ]; }; then
+    echo "aplicando categorias e SIDs desativados (suricata-update --offline)"
+    suricata-update --offline --disable-conf /etc/suricata/disable.conf || { echo "suricata-update falhou; as regras anteriores continuam em uso."; return 1; }
+  fi
+  systemctl enable suricata
+  if ! systemctl restart suricata; then
+    journalctl -u suricata -n 15 --no-pager || true
+    echo "O Suricata não subiu. Veja: journalctl -u suricata"; return 1
+  fi
+  local n; n=$(grep -cE '^(alert|drop|reject|pass)' "$rules" 2>/dev/null || true); [ -n "$n" ] || n="?"
+  local where; where=$(python3 -I "$LIB/ids.py" publish) || where="?"
+  echo "Suricata ativo com $n regras habilitadas, inspecionando: $where."
+}
+action_suricata_stop() {
+  systemctl disable --now suricata
+  echo "Suricata parado e fora da inicialização."
+}
+
+# ---------------------------------------------------------------------------- DNS local (registros do painel)
+# Lê os registros pela API local (o banco é cifrado), aceita só nome DNS válido + IP válido, grava num arquivo próprio
+# do Unbound, valida com unbound-checkconf e recarrega. Se a validação falhar, volta o arquivo anterior.
+DNS_CONF=/etc/unbound/unbound.conf.d/gk-ngfw-local.conf
+action_dns_apply() {
+  command -v unbound-checkconf >/dev/null || { echo "O Unbound não está instalado neste gateway."; return 1; }
+  local tmp; tmp=$(mktemp); chmod 0644 "$tmp"
+  if ! python3 -I - /opt/open-ngfw/run/frontend.env > "$tmp" <<'PY'
+import ipaddress, json, re, sys, urllib.request
+env = {}
+for l in open(sys.argv[1]):
+    m = re.match(r'^([A-Z_]+)=(.*)$', l.strip())
+    if m: env[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+url = env.get("OPEN_NGFW_BACKEND_URL", "http://127.0.0.1:3000").rstrip("/")
+if not re.match(r'^http://(127\.0\.0\.1|localhost)(:\d+)?$', url): sys.exit("backend fora do loopback recusado")
+req = urllib.request.Request(url + "/api/services/dns-overrides", headers={"Authorization": "Bearer " + env.get("OPEN_NGFW_API_TOKEN", "")})
+rows = json.load(urllib.request.urlopen(req, timeout=10))
+label = re.compile(r'^(?!-)[A-Za-z0-9-]{1,63}(?<!-)\Z')
+def name_ok(n): return 0 < len(n) <= 253 and all(label.match(x) for x in n.split("."))
+out = ["# Gerado por gk-ngfw-fix dns-apply a partir de Serviços > DNS do painel. Não edite: é sobrescrito.", "server:"]
+n = 0
+for r in rows:
+    if not r.get("enabled", True): continue
+    host, dom, ip, rt = str(r.get("hostname", "")).strip(), str(r.get("domain", "")).strip().rstrip("."), str(r.get("ip_address", "")).strip(), str(r.get("record_type", "A")).upper()
+    fqdn = dom if host in ("@", "") else f"{host}.{dom}"
+    try:
+        if "%" in ip: raise ValueError      # zona de IPv6: texto livre depois do "%"
+        addr = ipaddress.ip_address(ip)
+    except ValueError: print(f"# ignorado (IP inválido): id {r.get('id')}", file=sys.stderr); continue
+    if not name_ok(fqdn) or rt not in ("A", "AAAA") or (rt == "A") != (addr.version == 4):
+        print(f"# ignorado (nome/tipo inválido): id {r.get('id')}", file=sys.stderr); continue
+    out.append(f'  local-data: "{fqdn}. 300 IN {rt} {addr}"')
+    out.append(f'  local-data-ptr: "{addr} {fqdn}."')
+    n += 1
+print("\n".join(out))
+print(f"# {n} registro(s)")
+PY
+  then rm -f "$tmp"; echo "Não foi possível ler os registros do Open-NGFW (o backend está rodando?)."; return 1; fi
+  local bak=""; [ -f "$DNS_CONF" ] && { bak=$(mktemp); cp -p "$DNS_CONF" "$bak"; }
+  install -m 0644 "$tmp" "$DNS_CONF"; rm -f "$tmp"
+  if ! unbound-checkconf >/dev/null 2>&1; then
+    if [ -n "$bak" ]; then mv "$bak" "$DNS_CONF"; else rm -f "$DNS_CONF"; fi
+    echo "O Unbound recusou os registros; a configuração anterior foi mantida."; return 1
+  fi
+  rm -f "$bak"
+  systemctl reload unbound 2>/dev/null || systemctl restart unbound
+  echo "DNS local atualizado: $(grep -c 'local-data:' "$DNS_CONF") registro(s) no Unbound."
+}
+
+# ---------------------------------------------------------------------------- GeoIP offline
+# Bases DB-IP Lite (país e ASN, CC BY 4.0) baixadas para o disco: o painel consulta localmente e nenhum IP das
+# conexões sai do gateway. Só troca a base se o download descomprimir e tiver a marca de metadados MMDB.
+GEO_DIR=/var/lib/gk-ngfw-geoip
+action_geoip_update() {
+  install -d -m 0750 -o root -g ngfw "$GEO_DIR"
+  local kind m tmp ok=0 got
+  for kind in country asn; do
+    got=""
+    for m in "$(date -u +%Y-%m)" "$(date -u -d "$(date -u +%Y-%m-15) -1 month" +%Y-%m)"; do
+      tmp=$(mktemp)
+      if curl -fsS --max-time 300 --max-filesize 200000000 -o "$tmp.gz" "https://download.db-ip.com/free/dbip-$kind-lite-$m.mmdb.gz" \
+         && gzip -dc "$tmp.gz" > "$tmp" && [ "$(stat -c %s "$tmp")" -gt 100000 ] \
+         && tail -c 200000 "$tmp" | grep -aq 'MaxMind.com'; then
+        [ -f "$GEO_DIR/dbip-$kind-lite.mmdb" ] && cp -p "$GEO_DIR/dbip-$kind-lite.mmdb" "$GEO_DIR/dbip-$kind-lite.mmdb.bak"
+        install -m 0640 -o root -g ngfw "$tmp" "$GEO_DIR/dbip-$kind-lite.mmdb"; got=$m
+      fi
+      rm -f "$tmp" "$tmp.gz"; [ -n "$got" ] && break
+    done
+    if [ -n "$got" ]; then echo "base $kind $got instalada"; ok=$((ok+1)); else echo "falha ao baixar a base $kind"; fi
+  done
+  if [ $ok != 2 ]; then
+    for kind in country asn; do [ -f "$GEO_DIR/dbip-$kind-lite.mmdb.bak" ] && mv "$GEO_DIR/dbip-$kind-lite.mmdb.bak" "$GEO_DIR/dbip-$kind-lite.mmdb"; done
+    echo "GeoIP: só $ok de 2 bases atualizadas; as anteriores continuam em uso."; return 1
+  fi
+  if ! python3 -I "$LIB/geo.py" refresh; then
+    for kind in country asn; do [ -f "$GEO_DIR/dbip-$kind-lite.mmdb.bak" ] && mv "$GEO_DIR/dbip-$kind-lite.mmdb.bak" "$GEO_DIR/dbip-$kind-lite.mmdb"; done
+    echo "Base GeoIP nova recusada; as anteriores foram restauradas."; return 1
+  fi
+  rm -f "$GEO_DIR/dbip-country-lite.mmdb.bak" "$GEO_DIR/dbip-asn-lite.mmdb.bak"
+  printf '{"updated_at":"%s","edition":"%s","source":"DB-IP Lite (CC BY 4.0)"}\n' "$(date -u +%FT%TZ)" "$got" > "$GEO_DIR/info.json"
+  chown root:ngfw "$GEO_DIR/info.json"; chmod 0640 "$GEO_DIR/info.json"
+  echo "GeoIP offline atualizado (país e ASN, DB-IP Lite $got)."
+}
+
+# ---------------------------------------------------------------------------- SIEM (syslog)
+# Lê a configuração de syslog do Open-NGFW (Integração SIEM) e faz o rsyslog encaminhar os alertas do eve.json do
+# Suricata ao servidor configurado. Desligado no painel = arquivo removido. Valida com rsyslogd -N1.
+SIEM_CONF=/etc/rsyslog.d/60-gk-ngfw-siem.conf
+action_siem_apply() {
+  command -v rsyslogd >/dev/null || { echo "O rsyslog não está instalado."; return 1; }
+  local tmp; tmp=$(mktemp); chmod 0644 "$tmp"
+  if ! python3 -I - /opt/open-ngfw/run/frontend.env > "$tmp" <<'PY'
+import ipaddress, json, re, sys, urllib.request
+env = {}
+for l in open(sys.argv[1]):
+    m = re.match(r'^([A-Z_]+)=(.*)$', l.strip())
+    if m: env[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+url = env.get("OPEN_NGFW_BACKEND_URL", "http://127.0.0.1:3000").rstrip("/")
+if not re.match(r'^http://(127\.0\.0\.1|localhost)(:\d+)?$', url): sys.exit("backend fora do loopback recusado")
+req = urllib.request.Request(url + "/api/integrations", headers={"Authorization": "Bearer " + env.get("OPEN_NGFW_API_TOKEN", "")})
+c = json.load(urllib.request.urlopen(req, timeout=10)).get("syslog", {})
+if not c.get("enabled"): print("#off"); sys.exit(0)
+host, port, proto = str(c.get("host", "")).strip(), int(c.get("port", 514)), str(c.get("protocol", "udp")).lower()
+try:
+    if "%" in host: raise ValueError      # zona de IPv6: cai no teste de nome, que a recusa
+    ipaddress.ip_address(host)
+except ValueError:
+    if not re.match(r'^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z', host): sys.exit("host de syslog inválido")
+if not 1 <= port <= 65535 or proto not in ("udp", "tcp"): sys.exit("porta ou protocolo inválido")
+q = '"'
+print("# Gerado por gk-ngfw-fix siem-apply a partir de Integração SIEM do painel. Não edite: é sobrescrito.")
+print('module(load="imfile")')
+print('input(type="imfile" File="/var/log/suricata/eve.json" Tag="suricata:" Facility="local5" Severity="info" ruleset="gk_ngfw_siem"')
+print('      trimLineOverBytes="7900" reopenOnTruncate="on")')
+print('ruleset(name="gk_ngfw_siem") {')
+print('  if $msg contains "\\"event_type\\":\\"alert\\"" then {')
+print(f'    action(type="omfwd" Target="{host}" Port="{port}" Protocol="{proto}" Template="RSYSLOG_SyslogProtocol23Format"')
+print('           queue.type="LinkedList" queue.size="10000" action.resumeRetryCount="-1")')
+print('  }')
+print('  stop')
+print('}')
+print(f"# destino: {host}:{port}/{proto}")
+PY
+  then rm -f "$tmp"; echo "Configuração de syslog inválida ou backend indisponível; nada foi alterado."; return 1; fi
+  local bak=""; [ -f "$SIEM_CONF" ] && { bak=$(mktemp); cp -p "$SIEM_CONF" "$bak"; }
+  if grep -q '^#off' "$tmp"; then
+    rm -f "$tmp" "$bak"
+    if [ -f "$SIEM_CONF" ]; then rm -f "$SIEM_CONF"; systemctl restart rsyslog; fi
+    echo "Encaminhamento ao SIEM desligado."; return 0
+  fi
+  install -m 0644 "$tmp" "$SIEM_CONF"; rm -f "$tmp"
+  if ! rsyslogd -N1 >/dev/null 2>&1; then
+    if [ -n "$bak" ]; then mv "$bak" "$SIEM_CONF"; else rm -f "$SIEM_CONF"; fi
+    echo "O rsyslog recusou a configuração; a anterior foi mantida."; return 1
+  fi
+  rm -f "$bak"; systemctl restart rsyslog
+  echo "Alertas do Suricata sendo encaminhados para $(sed -n 's/^# destino: //p' "$SIEM_CONF")."
+}
+
+# ---------------------------------------------------------------------------- proxy explícito (Squid)
+# Usa a MESMA política do Filtro Web (categorias UT1, sempre bloquear, sempre liberar), lida pela API local. Porta 3128
+# liberada no UFW só para a rede interna. Valida com "squid -k parse"; se falhar, mantém a configuração anterior.
+PROXY_PORT=3128
+PROXY_NET=10.0.0.0/16
+PROXY_CONF=/etc/squid/squid.conf
+PROXY_BLOCK=/etc/squid/gk-blocked.txt
+PROXY_ALLOW=/etc/squid/gk-allowed.txt
+proxy_nets() {
+  python3 -I - <<'PY' 2>/dev/null || echo "10.0.0.0/16"
+import sys
+sys.path.insert(0, "/usr/local/lib/gk-ngfw-fix")
+import gklib
+try:
+    lan, _ = gklib.mgmt()
+    nets = sorted({str(i.network) for d, i in gklib.connected() if d == lan})
+    print(" ".join(nets) if nets else "10.0.0.0/16")
+except Exception:
+    print("10.0.0.0/16")
+PY
+}
+action_proxy_apply() {
+  command -v squid >/dev/null || { echo "O Squid não está instalado (rode proxy/instalar-proxy.sh)."; return 1; }
+  local tmp; tmp=$(mktemp -d); chmod 0755 "$tmp"
+  local net; net=$(proxy_nets)
+  local ips; ips=$(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$|^[0-9A-Fa-f:]+$' | grep -Ev '^(127\.|::1$|fe80:)' | tr '\n' ' ')
+  if ! python3 -I - /opt/open-ngfw/run/frontend.env "$tmp" /var/lib/open-ngfw/lists/ut1 "$PROXY_PORT" "$net" "$ips" <<'PY'
+import json, os, re, sys, urllib.request
+envf, out, lists, port, net, ips = sys.argv[1:7]
+env = {}
+for l in open(envf):
+    m = re.match(r'^([A-Z_]+)=(.*)$', l.strip())
+    if m: env[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+url = env.get("OPEN_NGFW_BACKEND_URL", "http://127.0.0.1:3000").rstrip("/")
+if not re.match(r'^http://(127\.0\.0\.1|localhost)(:\d+)?$', url): sys.exit("backend fora do loopback recusado")
+req = urllib.request.Request(url + "/api/webfilter/settings", headers={"Authorization": "Bearer " + env.get("OPEN_NGFW_API_TOKEN", "")})
+s = json.load(urllib.request.urlopen(req, timeout=10))["settings"]
+alias = {"porn": "adult", "violence": "agressif", "aggressive": "agressif", "ads": "publicite", "drugs": "drogue", "proxy": "redirector", "mail": "forums"}
+dom = re.compile(r'^(?=.{4,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$')
+ipv4 = re.compile(r'^\d+(\.\d+){3}$')
+def clean(d):
+    d = str(d).strip().rstrip(".").lower()
+    return d if dom.match(d) and not ipv4.match(d) else None
+def under(d, group):
+    p = d.split(".")
+    return any(".".join(p[i:]) in group for i in range(len(p)))
+block, allow, cats = set(), set(), []
+if s.get("enabled"):
+    allow = {d for d in map(clean, s.get("allowed_domains", [])) if d}
+    block = {d for d in map(clean, s.get("blocked_domains", [])) if d}
+    for c in s.get("blocked_categories", []):
+        if not re.match(r'^[A-Za-z0-9_-]{1,64}$', c): sys.exit("categoria inválida")
+        cats.append(c)
+        with open(os.path.join(lists, alias.get(c, c), "domains"), errors="replace") as f:
+            block.update(d for d in map(clean, f) if d)
+# o Squid não aceita um domínio e o subdomínio dele na mesma lista
+def top(group): return sorted(d for d in group if "." not in d or not under(d.split(".", 1)[1], group))
+block = top({d for d in block if not under(d, allow)})
+allow = top(allow)
+for name, rows in (("blocked", block), ("allowed", allow)):
+    with open(os.path.join(out, name), "w") as f: f.write("".join(f".{d}\n" for d in rows))
+conf = [
+ "# Gerado por gk-ngfw-fix proxy-apply a partir do Filtro Web do painel. Não edite: é sobrescrito.",
+ f"http_port {port}",
+ f"acl internal src {net}",
+ "acl SSL_ports port 443 444 563 2080 2083 2222 2223 5228 7071 8080 8093 8443 8883 9971 14291 53535",
+ "acl Safe_ports port 80 82 21 443 444 563 70 210 280 488 591 777 1025-65535",
+]
+# cópia do log de acesso para o GateKeeper (formato nativo), quando o envio por rsyslog está instalado
+if os.path.exists("/etc/rsyslog.d/30-gk-forward.conf"): conf.append("access_log syslog:local5.info squid")
+if ips.strip(): conf.append(f"acl gateway_self dst {ips.strip()}")
+if block: conf.append('acl gk_blocked dstdomain -n "/etc/squid/gk-blocked.txt"')
+if allow: conf.append('acl gk_allowed dstdomain -n "/etc/squid/gk-allowed.txt"')
+conf += [
+ "http_access deny !Safe_ports",
+ "http_access deny CONNECT !SSL_ports",
+ "http_access deny manager",
+ "# o proxy não serve de ponte para os serviços do próprio gateway",
+ "http_access deny to_localhost",
+ "http_access deny to_linklocal",
+]
+if ips.strip(): conf.append("http_access deny gateway_self")
+if block: conf.append("http_access deny gk_blocked" + (" !gk_allowed" if allow else ""))
+conf += [
+ "http_access allow internal",
+ "http_access deny all",
+ # os dois últimos campos: IP do site e vírus encontrado pelo antivírus ("-" quando não há)
+ "logformat gk %ts.%03tu %>a %Ss %03>Hs %<st %rm %ru %<a %{X-Infection-Found}adapt::<last_h",
+ "access_log daemon:/var/log/squid/gk/access.log gk",
+ "logfile_rotate 0",
+ "cache_mem 256 MB",
+]
+if os.path.exists("/etc/c-icap/gk-ativo"): conf += [
+ "icap_enable on",
+ "icap_preview_enable on",
+ "icap_preview_size 1024",
+ # se o antivírus cair, a navegação continua (e o painel avisa)
+ "icap_service gk_av respmod_precache bypass=on icap://127.0.0.1:1344/srv_clamav",
+ "adaptation_access gk_av allow all",
+ "icap_service_failure_limit 20",
+]
+conf += [
+ "forwarded_for delete",
+ "via off",
+ "httpd_suppress_version_string on",
+ "visible_hostname gateway",
+ "shutdown_lifetime 3 seconds",
+ "coredump_dir /var/spool/squid",
+]
+open(os.path.join(out, "conf"), "w").write("\n".join(conf) + "\n")
+open(os.path.join(out, "summary"), "w").write(f"{len(block)} domínios bloqueados" + (f" ({', '.join(cats)})" if cats else "") if s.get("enabled") else "filtro web desativado: nada bloqueado")
+PY
+  then rm -rf "$tmp"; echo "Não foi possível montar a configuração (backend ou lista de categorias indisponível); nada foi alterado."; return 1; fi
+  local f
+  [ -f "$PROXY_CONF.gk-orig" ] || cp -p "$PROXY_CONF" "$PROXY_CONF.gk-orig"
+  for f in "$PROXY_CONF" "$PROXY_BLOCK" "$PROXY_ALLOW"; do [ -f "$f" ] && cp -p "$f" "$tmp/$(basename "$f").bak"; done
+  install -m 0644 "$tmp/blocked" "$PROXY_BLOCK"; install -m 0644 "$tmp/allowed" "$PROXY_ALLOW"; install -m 0644 "$tmp/conf" "$PROXY_CONF"
+  if ! squid -k parse >"$tmp/parse" 2>&1; then
+    grep -E 'ERROR|FATAL' "$tmp/parse" | head -5
+    for f in "$PROXY_CONF" "$PROXY_BLOCK" "$PROXY_ALLOW"; do [ -f "$tmp/$(basename "$f").bak" ] && cp -p "$tmp/$(basename "$f").bak" "$f"; done
+    rm -rf "$tmp"; echo "O Squid recusou a configuração; a anterior foi mantida."; return 1
+  fi
+  local summary; summary=$(cat "$tmp/summary")
+  systemctl enable squid >/dev/null 2>&1 || true
+  if ! systemctl restart squid; then
+    for f in "$PROXY_CONF" "$PROXY_BLOCK" "$PROXY_ALLOW"; do [ -f "$tmp/$(basename "$f").bak" ] && cp -p "$tmp/$(basename "$f").bak" "$f"; done
+    systemctl restart squid >/dev/null 2>&1 || true
+    rm -rf "$tmp"
+    journalctl -u squid -n 15 --no-pager || true; echo "O Squid não subiu; a configuração anterior foi restaurada."; return 1
+  fi
+  rm -rf "$tmp"
+  local n
+  if command -v ufw >/dev/null; then
+    for n in $net; do ufw allow from "$n" to any port "$PROXY_PORT" proto tcp comment 'proxy GateKeeper' >/dev/null; done
+  fi
+  echo "Proxy ativo na porta $PROXY_PORT para $net: $summary."
+}
+action_proxy_stop() {
+  systemctl disable --now squid >/dev/null 2>&1 || { echo "Não foi possível parar o Squid."; return 1; }
+  local n net; net=$(proxy_nets)
+  if command -v ufw >/dev/null; then
+    for n in $net "$PROXY_NET"; do ufw delete allow from "$n" to any port "$PROXY_PORT" proto tcp >/dev/null || true; done
+  fi
+  echo "Proxy parado, fora da inicialização e porta $PROXY_PORT fechada."
+}
+
+# ---------------------------------------------------------------------------- interfaces de rede
+# A lógica está em net.py. Lê a configuração gravada pelo painel (validada campo a campo), altera só o que muda no
+# netplan e, se mexer na placa de gerência, desfaz sozinho quando ninguém confirma no prazo.
+action_net_apply()    { python3 -I "$LIB/net.py" apply; }
+action_net_confirm()  { python3 -I "$LIB/net.py" confirm; }
+action_net_rollback() { python3 -I "$LIB/net.py" rollback; }
+
+# ---------------------------------------------------------------------------- regras de firewall e roteamento
+# A lógica está em firewall.py: corrige, valida e carrega o conjunto exportado; sem confirmação no prazo, desfaz.
+action_fw_check()    { python3 -I "$LIB/firewall.py" check; }
+action_fw_apply()    { python3 -I "$LIB/firewall.py" apply; }
+action_fw_confirm()  { python3 -I "$LIB/firewall.py" confirm; }
+action_fw_rollback() { python3 -I "$LIB/firewall.py" rollback; }
+action_fw_off()      { python3 -I "$LIB/firewall.py" off; }
+
+# ---------------------------------------------------------------------------- rotas estáticas e links
+action_route_apply() { python3 -I "$LIB/routing.py"; }
+action_vpn_apply()    { python3 -I "$LIB/vpn.py"; }
+action_dnsnet_apply() { python3 -I "$LIB/dnsnet.py"; }
+action_geo_apply() { python3 -I "$LIB/geo.py"; }
+action_crowdsec_apply() { python3 -I "$LIB/crowdsec.py" apply; }
+action_quarantine_apply() { python3 -I "$LIB/quarantine.py" apply; }
+action_webhook_apply() { python3 -I "$LIB/notify.py" apply; }
+action_antidoh_apply() { python3 -I "$LIB/antidoh.py"; }
+action_qos_apply()     { python3 -I "$LIB/qos.py" apply; }
+action_av_apply()     {
+  local av_out
+  av_out=$(python3 -I "$LIB/av.py") || { echo "$av_out"; return 1; }
+  if systemctl is-active --quiet squid; then action_proxy_apply; fi
+  echo "$av_out"
+}
+action_av_update()    {
+  systemctl stop clamav-freshclam
+  local rc=0 out; out=$(timeout 900 freshclam --stdout 2>&1) || rc=$?
+  systemctl start clamav-freshclam; echo "$out" | tail -8
+  [ $rc = 0 ] || { echo "A atualização das assinaturas falhou."; return 1; }
+  echo "Assinaturas do ClamAV atualizadas."
+}
+
+# ---------------------------------------------------------------------------- comum
+known() { local x; for x in "${FIXES[@]}" "${ACTIONS[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+is_action() { local x; for x in "${ACTIONS[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+
+check_all() {
+  local out; out=$(umask 027; mktemp "$STATE/status.json.XXXXXX")
+  local id ok detail
+  local rows=()
+  for id in "${FIXES[@]}"; do
+    if detail=$("check_$id" 2>&1); then ok=true; else ok=false; fi
+    rows+=("$id" "$ok" "$detail")
+  done
+  local s_act s_en u_act q_act
+  s_act=$(systemctl is-active suricata 2>/dev/null || true); [ -n "$s_act" ] || s_act="unknown"
+  s_en=$(systemctl is-enabled suricata 2>/dev/null || true); [ -n "$s_en" ] || s_en="unknown"
+  u_act=$(systemctl is-active unbound 2>/dev/null || true); [ -n "$u_act" ] || u_act="unknown"
+  q_act=$(systemctl is-active squid 2>/dev/null || true); [ -n "$q_act" ] || q_act="unknown"
+  python3 -I - "$STATE" "$s_act" "$s_en" "$u_act" "$q_act" "${ACTIONS[*]}" "${rows[@]}" > "$out" <<'PY'
+import json, os, sys, datetime
+state, s_act, s_en, u_act, q_act, actions, rest = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6].split(), sys.argv[7:]
+def last(i):
+    p = os.path.join(state, "log", i + ".json")
+    try: return json.load(open(p))
+    except Exception: return None
+checks = []
+for i in range(0, len(rest), 3):
+    cid, ok, detail = rest[i], rest[i+1] == "true", rest[i+2].strip().splitlines()[-1][:300] if rest[i+2].strip() else ""
+    checks.append({"id": cid, "ok": ok, "detail": detail, "fixable": True, "last_fix": last(cid)})
+engine = {"suricata": s_act, "suricata_enabled": s_en, "unbound": u_act, "squid": q_act}
+print(json.dumps({"updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                  "checks": checks, "engine": engine, "actions": [{"id": a, "last": last(a)} for a in actions]}))
+PY
+  chown root:ngfw "$out"; chmod 0640 "$out"; mv "$out" "$STATE/status.json"
+}
+
+do_fix() {
+  local id=$1 ok; local log="$LOGDIR/$id.log"
+  known "$id" || { echo "correção desconhecida: $id"; return 2; }
+  touch "$log"; local mark; mark=$(wc -c < "$log")
+  echo "== $(date -Is) executando $id" >> "$log"
+  if is_action "$id"; then
+    if "action_${id//-/_}" >> "$log" 2>&1; then ok=true; else ok=false; fi
+  elif "fix_$id" >> "$log" 2>&1 && "check_$id" >> "$log" 2>&1; then ok=true; else ok=false; fi
+  # resumo = última linha não vazia desta execução (lido por offset em BYTES para não desalinhar com UTF-8)
+  python3 -I -c '
+import json,sys,datetime
+with open(sys.argv[2], "rb") as f:
+    f.seek(int(sys.argv[3]))
+    txt = f.read().decode("utf-8", "replace")
+ls=[l.strip() for l in txt.splitlines() if l.strip() and not l.startswith("==")]
+print(json.dumps({"at":datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),"ok":sys.argv[1]=="true","summary":(ls[-1] if ls else "")[:200]}))' "$ok" "$log" "$mark" > "$LOGDIR/$id.json"
+  echo "$id: $([ $ok = true ] && echo corrigido || echo FALHOU) (log: $log)"
+}
+
+# Uma ação por vez. Duas exceções, para o desfazer automático nunca ficar preso:
+# - quem é chamado de dentro de uma ação (net.py reaplica o proxy) já está sob a trava do processo de cima;
+# - desfazer rede ou firewall não entra na fila: net.py e firewall.py têm trava própria, com prazo.
+case "${1:-} ${2:-}" in
+  "fix net-rollback"|"fix fw-rollback") ;;
+  *) if [ -z "${GK_FIX_LOCKED:-}" ]; then
+       exec 9>"$STATE/fix.lock"; flock -x 9; export GK_FIX_LOCKED=1
+     fi ;;
+esac
+
+case ${1:-} in
+  check) check_all; cat "$STATE/status.json" ;;
+  fix)   do_fix "${2:?id}"; check_all ;;
+  run)
+    shopt -s nullglob dotglob
+    for f in "$REQ"/*; do
+      id=$(basename "$f")
+      [ "$id" = "." ] || [ "$id" = ".." ] && continue
+      rm -rf -- "$f" || true
+      [[ $id =~ ^[a-z0-9-]{1,32}$ ]] && known "$id" && do_fix "$id" || echo "pedido ignorado: ${id:0:40}"
+    done
+    check_all ;;
+  *) sed -n 2,10p "$0"; exit 2 ;;
+esac

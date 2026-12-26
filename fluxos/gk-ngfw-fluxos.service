@@ -1,0 +1,26 @@
+[Unit]
+Description=GateKeeper NGFW - grava os fluxos no banco (ClickHouse)
+After=clickhouse-server.service gk-ngfw-nfcapd.service
+Wants=clickhouse-server.service
+[Service]
+User=ngfw
+Group=ngfw
+LoadCredential=ingest.key:/etc/gk-ngfw-logs/ingest.key
+Environment=GK_FLOW_DAYS=30 GK_FLOW_MAX_GB=20
+ExecStart=/usr/bin/python3 -I /usr/local/lib/gk-ngfw-fluxos/ingest.py
+Restart=always
+RestartSec=10
+Nice=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/gk-fluxos
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=600M
+[Install]
+WantedBy=multi-user.target
