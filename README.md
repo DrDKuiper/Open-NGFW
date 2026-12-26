@@ -5,6 +5,7 @@
   <img src="https://img.shields.io/badge/Next.js-15-111827" alt="Next.js 15">
   <img src="https://img.shields.io/badge/backend-Rust-b45309" alt="Backend em Rust">
   <img src="https://img.shields.io/badge/Ubuntu-26.04-c2410c" alt="Ubuntu 26.04">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT-15803d" alt="Licença MIT"></a>
 </p>
 
 O GateKeeper NGFW transforma um servidor Ubuntu em gateway de rede com painel web em português. Ele reúne nftables, Suricata, Unbound, Squid, ClamAV, WireGuard e CrowdSec, e cuida de aplicar as mudanças com validação e retorno automático.
@@ -102,6 +103,6 @@ Leia o [guia de contribuição](CONTRIBUTING.md) antes de abrir um pull request.
 
 ## Créditos e licença
 
-O backend e a base do painel vêm do [Open-NGFW](https://github.com/hungtrungthinh/Open-NGFW), de hungtrungthinh, que se declara sob licença MIT. A licença das partes acrescentadas aqui ainda não foi definida.
+O backend e a base do painel vêm do [Open-NGFW](https://github.com/hungtrungthinh/Open-NGFW), de hungtrungthinh, que se declara sob licença MIT. As partes acrescentadas aqui são de DrDKuiper e também usam a [licença MIT](LICENSE).
 
 Geolocalização de IPs por [DB-IP](https://db-ip.com), sob licença CC BY 4.0.
